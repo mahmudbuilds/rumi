@@ -18,8 +18,10 @@ export default function PotDetailPage({
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-4xl px-5 py-16 sm:px-6">
-          <div className="rumi-card h-56 animate-pulse p-8" />
+        <div className="min-h-[100dvh] bg-[#F5F6F8] px-5 pt-28 sm:px-6">
+          <div className="mx-auto max-w-4xl">
+            <div className="rumi-surface h-64 animate-pulse p-8" />
+          </div>
         </div>
       }
     >

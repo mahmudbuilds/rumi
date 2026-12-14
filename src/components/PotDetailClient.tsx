@@ -51,25 +51,26 @@ export function PotDetailClient({ slug }: { slug: string }) {
 
   if (data === undefined) {
     return (
-      <div className="mx-auto max-w-4xl px-5 py-16 sm:px-6">
-        <div className="rumi-card h-56 animate-pulse p-8" />
+      <div className="min-h-[100dvh] bg-[#F5F6F8] px-5 pt-28 sm:px-6">
+        <div className="mx-auto max-w-4xl">
+          <div className="rumi-surface h-64 animate-pulse p-8" />
+        </div>
       </div>
     );
   }
 
   if (data === null) {
     return (
-      <div className="mx-auto max-w-2xl px-5 py-20 text-center sm:px-6">
-        <h1 className="font-serif text-3xl text-[#111111]">Pot not found.</h1>
-        <p className="mt-2 text-sm text-[#787774]">
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F5F6F8] px-5 text-center">
+        <h1 className="font-display text-3xl font-bold text-[#191C1F]">
+          Pot not found
+        </h1>
+        <p className="mt-2 text-sm text-[#656B72]">
           This share link may be invalid or no longer exists.
         </p>
-        <Link
-          href="/"
-          className="mt-6 inline-flex items-center gap-2 rounded-[6px] bg-[#111111] px-4 py-2 text-xs font-medium text-[#FFFFFF]"
-        >
-          <ArrowLeft size={14} weight="bold" />
-          <span>Back to Rumi</span>
+        <Link href="/" className="rumi-pill-dark mt-6 px-6 py-3 text-sm">
+          <ArrowLeft size={15} weight="bold" />
+          <span>Back to rumi</span>
         </Link>
       </div>
     );
@@ -106,12 +107,12 @@ export function PotDetailClient({ slug }: { slug: string }) {
       });
       const json = await res.json();
       if (!res.ok) {
-        setActionError(json.error || "Could not start Novac checkout.");
+        setActionError(json.error || "Could not start checkout.");
       } else if (json.paymentRedirectUrl) {
         window.location.href = json.paymentRedirectUrl;
       }
     } catch {
-      setActionError("Network error while initiating Novac checkout.");
+      setActionError("Network error while starting checkout.");
     } finally {
       setPayingId(null);
     }
@@ -132,11 +133,11 @@ export function PotDetailClient({ slug }: { slug: string }) {
         setActionError(json.error || "Verification failed.");
       } else if (json.verified) {
         setActionSuccess(
-          `Verified reference ${transactionReference} via Novac server API.`,
+          `Payment ${transactionReference} confirmed. Your pot balance is up to date.`,
         );
       } else {
         setActionError(
-          `Novac currently reports status "${json.status}" for ${transactionReference}.`,
+          `Payment ${transactionReference} is currently "${json.status}". Try again shortly.`,
         );
       }
     } catch {
@@ -182,7 +183,7 @@ export function PotDetailClient({ slug }: { slug: string }) {
         setActionError(json.error || "Refund request failed.");
       } else {
         setActionSuccess(
-          `Pot cancelled. Triggered Novac refunds for ${json.refundedCount} paid contributor(s).`,
+          `Pot cancelled. Refunds started for ${json.refundedCount} paid contributor(s).`,
         );
       }
     } catch {
@@ -193,522 +194,513 @@ export function PotDetailClient({ slug }: { slug: string }) {
   };
 
   return (
-    <div className="mx-auto max-w-4xl px-5 pb-28 pt-10 sm:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-[#787774] transition hover:text-[#111111]"
-        >
-          <ArrowLeft size={14} weight="bold" />
-          <span>All OAU Pots</span>
-        </Link>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => copyText("link", shareUrl)}
-            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[#EAEAEA] bg-[#FFFFFF] px-3 py-1.5 text-xs font-medium text-[#111111] transition hover:border-[#D4D4D0]"
+    <div className="min-h-[100dvh] bg-[#F5F6F8] pb-28 pt-28">
+      <div className="mx-auto max-w-4xl px-5 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link
+            href="/#pots"
+            className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#191C1F] transition hover:border-black/30"
           >
-            {copiedLabel === "link" ? (
-              <Check size={13} weight="bold" className="text-[#346538]" />
-            ) : (
-              <Copy size={13} weight="bold" />
-            )}
-            <span>{copiedLabel === "link" ? "Link Copied" : "Copy Link"}</span>
-          </button>
+            <ArrowLeft size={14} weight="bold" />
+            <span>All Pots</span>
+          </Link>
 
-          <a
-            href={`https://wa.me/?text=${whatsappText}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#111111] px-3 py-1.5 text-xs font-medium text-[#FFFFFF] transition hover:bg-[#333333]"
-          >
-            <ShareNetwork size={13} weight="bold" />
-            <span>Share on WhatsApp</span>
-          </a>
-        </div>
-      </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => copyText("link", shareUrl)}
+              className="rumi-pill-outline px-4 py-2 text-xs"
+            >
+              {copiedLabel === "link" ? (
+                <Check size={14} weight="bold" className="text-[#0B7A43]" />
+              ) : (
+                <Copy size={14} weight="bold" />
+              )}
+              <span>{copiedLabel === "link" ? "Link Copied" : "Copy Link"}</span>
+            </button>
 
-      {/* Callback Status Banners */}
-      {paymentParam === "verified" && (
-        <div className="mt-5 flex items-center gap-2.5 rounded-lg border border-[#EAEAEA] bg-[#EDF3EC] px-4 py-3 text-xs text-[#346538]">
-          <CheckCircle size={16} weight="fill" className="shrink-0" />
-          <span>
-            Payment verified server-side via Novac
-            {refParam ? ` (${refParam})` : ""}. Pot progress updated live.
-          </span>
-        </div>
-      )}
-
-      {paymentParam === "pending" && (
-        <div className="mt-5 flex items-center gap-2.5 rounded-lg border border-[#EAEAEA] bg-[#FBF3DB] px-4 py-3 text-xs text-[#956400]">
-          <Clock size={16} weight="bold" className="shrink-0" />
-          <span>
-            Payment is still confirming with Novac
-            {refParam ? ` (${refParam})` : ""}. This screen will update
-            automatically once Novac sends the webhook.
-          </span>
-        </div>
-      )}
-
-      {paymentParam === "failed" && (
-        <div className="mt-5 flex items-center gap-2.5 rounded-lg border border-[#EAEAEA] bg-[#FDEBEC] px-4 py-3 text-xs text-[#9F2F2D]">
-          <WarningCircle size={16} weight="bold" className="shrink-0" />
-          <span>
-            Novac reported the checkout attempt did not succeed. You can retry
-            your share below.
-          </span>
-        </div>
-      )}
-
-      {actionError && (
-        <div className="mt-4 flex items-center gap-2.5 rounded-lg border border-[#EAEAEA] bg-[#FDEBEC] px-4 py-3 text-xs text-[#9F2F2D]">
-          <WarningCircle size={16} weight="bold" className="shrink-0" />
-          <span>{actionError}</span>
-        </div>
-      )}
-
-      {actionSuccess && (
-        <div className="mt-4 flex items-center gap-2.5 rounded-lg border border-[#EAEAEA] bg-[#EDF3EC] px-4 py-3 text-xs text-[#346538]">
-          <CheckCircle size={16} weight="fill" className="shrink-0" />
-          <span>{actionSuccess}</span>
-        </div>
-      )}
-
-      {/* Pot Summary Header Card */}
-      <section className="rumi-card mt-6 p-6 sm:p-8">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-[#E1F3FE] px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[#1F6C9F]">
-                {pot.category === "electricity" ? (
-                  <Lightning size={11} weight="fill" />
-                ) : pot.category === "data" ? (
-                  <WifiHigh size={11} weight="bold" />
-                ) : (
-                  <Bank size={11} weight="bold" />
-                )}
-                {pot.category}
-              </span>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.06em] ${
-                  pot.status === "fulfilled"
-                    ? "bg-[#EDF3EC] text-[#346538]"
-                    : pot.status === "refunded" || pot.status === "failed"
-                      ? "bg-[#FDEBEC] text-[#9F2F2D]"
-                      : "bg-[#FBF3DB] text-[#956400]"
-                }`}
-              >
-                {pot.status}
-              </span>
-              <span className="text-xs text-[#787774]">
-                {pot.hostelOrArea}
-              </span>
-            </div>
-
-            <h1 className="mt-3 font-serif text-3xl tracking-[-0.02em] text-[#111111] sm:text-4xl">
-              {pot.title}
-            </h1>
-            <p className="mt-1 text-xs text-[#787774]">
-              Organized by {pot.creatorName} • Created{" "}
-              {formatRelativeTime(pot.createdAt)}
-            </p>
-          </div>
-
-          <div className="text-left sm:text-right">
-            <div className="font-mono text-2xl font-semibold tracking-tight text-[#111111]">
-              {formatNgn(pot.collectedAmount)}
-            </div>
-            <div className="font-mono text-xs text-[#787774]">
-              of {formatNgn(pot.targetAmount)} ({pct}%)
-            </div>
+            <a
+              href={`https://wa.me/?text=${whatsappText}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rumi-pill-dark px-4 py-2 text-xs"
+            >
+              <ShareNetwork size={14} weight="bold" />
+              <span>Share on WhatsApp</span>
+            </a>
           </div>
         </div>
 
-        {/* Progress Bar */}
-        <div className="mt-6">
-          <div className="h-2.5 w-full overflow-hidden rounded-[4px] bg-[#F1F0EC]">
-            <div
-              className={`h-full transition-all duration-500 ${
-                pot.status === "fulfilled"
-                  ? "bg-[#346538]"
-                  : pot.status === "refunded"
-                    ? "bg-[#9F2F2D]"
-                    : "bg-[#111111]"
-              }`}
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          <div className="mt-2 flex flex-wrap items-center justify-between font-mono text-[11px] text-[#787774]">
+        {/* Callback Banners */}
+        {paymentParam === "verified" && (
+          <div className="mt-5 flex items-center gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
+            <CheckCircle size={18} weight="fill" className="shrink-0" />
             <span>
-              {paidCount} of {contributions.length} roommates cleared
+              Payment confirmed
+              {refParam ? ` (${refParam})` : ""}. Pot progress updated live.
             </span>
+          </div>
+        )}
+
+        {paymentParam === "pending" && (
+          <div className="mt-5 flex items-center gap-2.5 rounded-2xl bg-[#FFF5DF] px-4 py-3.5 text-xs font-medium text-[#9A5B00]">
+            <Clock size={18} weight="bold" className="shrink-0" />
             <span>
-              {pot.status === "fulfilled"
-                ? "Target reached & fulfilled"
-                : pot.status === "refunded"
-                  ? "Cancelled & refunded"
-                  : `${formatNgn(remaining)} remaining`}
+              Payment is confirming
+              {refParam ? ` (${refParam})` : ""}. This page updates automatically
+              once cleared.
             </span>
           </div>
-        </div>
+        )}
 
-        {/* Verified Destination Metadata */}
-        <div className="mt-6 rounded-lg border border-[#EAEAEA] bg-[#FBFBFA] p-4">
-          <div className="mb-2 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[#787774]">
-            <ShieldCheck size={13} weight="bold" className="text-[#346538]" />
-            <span>Verified Fulfillment Target</span>
-          </div>
-
-          {pot.electricityDetails && (
-            <div className="grid gap-2 text-xs sm:grid-cols-3">
-              <div>
-                <div className="text-[#787774]">Provider</div>
-                <div className="font-medium text-[#111111]">
-                  {pot.electricityDetails.providerName}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#787774]">Meter Number</div>
-                <div className="font-mono font-medium text-[#111111]">
-                  {pot.electricityDetails.meterNumber} (
-                  {pot.electricityDetails.meterType})
-                </div>
-              </div>
-              <div>
-                <div className="text-[#787774]">Meter Holder</div>
-                <div className="font-medium text-[#111111]">
-                  {pot.electricityDetails.customerName}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {pot.dataDetails && (
-            <div className="grid gap-2 text-xs sm:grid-cols-3">
-              <div>
-                <div className="text-[#787774]">Network</div>
-                <div className="font-medium text-[#111111]">
-                  {pot.dataDetails.providerName}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#787774]">Bundle Plan</div>
-                <div className="font-medium text-[#111111]">
-                  {pot.dataDetails.planName}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#787774]">Router / SIM Number</div>
-                <div className="font-mono font-medium text-[#111111]">
-                  {pot.dataDetails.phoneNumber}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {pot.payoutDetails && (
-            <div className="grid gap-2 text-xs sm:grid-cols-3">
-              <div>
-                <div className="text-[#787774]">Recipient Bank</div>
-                <div className="font-medium text-[#111111]">
-                  {pot.payoutDetails.bankName}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#787774]">Account Number</div>
-                <div className="font-mono font-medium text-[#111111]">
-                  {pot.payoutDetails.accountNumber}
-                </div>
-              </div>
-              <div>
-                <div className="text-[#787774]">Verified Account Name</div>
-                <div className="font-medium text-[#111111]">
-                  {pot.payoutDetails.accountName}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Fulfillment Receipt / Electricity Token Card */}
-      {pot.fulfillment && (
-        <section className="rumi-card mt-6 border-[#346538]/30 bg-[#EDF3EC]/60 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[#346538]">
-              <Receipt size={18} weight="fill" />
-              <span className="text-xs font-semibold uppercase tracking-[0.06em]">
-                Auto-Fulfillment Complete
-              </span>
-            </div>
-            <span className="rounded-full bg-[#FFFFFF] px-2.5 py-0.5 font-mono text-[10px] text-[#346538]">
-              {pot.fulfillment.mode === "live_novac"
-                ? "Novac Live API"
-                : "Novac Sandbox Mode"}
+        {paymentParam === "failed" && (
+          <div className="mt-5 flex items-center gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
+            <WarningCircle size={18} weight="fill" className="shrink-0" />
+            <span>
+              The payment did not go through. You can retry your share below.
             </span>
           </div>
+        )}
 
-          {pot.fulfillment.token && (
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-[#EAEAEA] bg-[#FFFFFF] p-4">
-              <div>
-                <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#787774]">
-                  Prepaid Meter Token{" "}
-                  {pot.fulfillment.units ? `• ${pot.fulfillment.units}` : ""}
-                </div>
-                <div className="mt-1 font-mono text-xl font-semibold tracking-wider text-[#111111] sm:text-2xl">
-                  {pot.fulfillment.token}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  copyText("token", pot.fulfillment?.token ?? "")
-                }
-                className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#111111] px-3.5 py-2 text-xs font-medium text-[#FFFFFF]"
-              >
-                {copiedLabel === "token" ? (
-                  <Check size={14} weight="bold" />
-                ) : (
-                  <Copy size={14} weight="bold" />
-                )}
-                <span>
-                  {copiedLabel === "token" ? "Token Copied" : "Copy Token"}
+        {actionError && (
+          <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
+            <WarningCircle size={18} weight="fill" className="shrink-0" />
+            <span>{actionError}</span>
+          </div>
+        )}
+
+        {actionSuccess && (
+          <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
+            <CheckCircle size={18} weight="fill" className="shrink-0" />
+            <span>{actionSuccess}</span>
+          </div>
+        )}
+
+        {/* Pot Hero Summary Card (Revolut High-Contrast Dark Header) */}
+        <section className="mt-6 overflow-hidden rounded-[28px] bg-[#191C1F] p-6 text-white shadow-xl sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-[11px] font-semibold capitalize text-white">
+                  {pot.category === "electricity" ? (
+                    <Lightning size={12} weight="fill" className="text-[#6EB7FF]" />
+                  ) : pot.category === "data" ? (
+                    <WifiHigh size={12} weight="bold" className="text-amber-300" />
+                  ) : (
+                    <Bank size={12} weight="bold" className="text-emerald-300" />
+                  )}
+                  <span>{pot.category}</span>
                 </span>
-              </button>
-            </div>
-          )}
+                <span
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold capitalize ${
+                    pot.status === "fulfilled"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : pot.status === "refunded" || pot.status === "failed"
+                        ? "bg-rose-500/20 text-rose-300"
+                        : "bg-white/12 text-white/90"
+                  }`}
+                >
+                  {pot.status}
+                </span>
+                <span className="text-xs text-white/60">{pot.hostelOrArea}</span>
+              </div>
 
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#346538]">
-            <span>{pot.fulfillment.providerMessage}</span>
-            <span className="font-mono text-[11px]">
-              REF: {pot.fulfillment.reference}
-            </span>
+              <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-white sm:text-4xl">
+                {pot.title}
+              </h1>
+              <p className="mt-1 text-xs text-white/60">
+                Organized by {pot.creatorName} · Created{" "}
+                {formatRelativeTime(pot.createdAt)}
+              </p>
+            </div>
+
+            <div className="text-left sm:text-right">
+              <div className="font-display tabular-nums text-3xl font-bold tracking-[-0.03em] text-white sm:text-4xl">
+                {formatNgn(pot.collectedAmount)}
+              </div>
+              <div className="font-mono text-xs text-white/60">
+                of {formatNgn(pot.targetAmount)} ({pct}%)
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-7">
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/12">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${
+                  pot.status === "fulfilled"
+                    ? "bg-emerald-400"
+                    : pot.status === "refunded"
+                      ? "bg-rose-400"
+                      : "bg-white"
+                }`}
+                style={{ width: `${pct}%` }}
+              />
+            </div>
+            <div className="mt-2.5 flex flex-wrap items-center justify-between font-mono text-xs text-white/65">
+              <span>
+                {paidCount} of {contributions.length} roommates cleared
+              </span>
+              <span>
+                {pot.status === "fulfilled"
+                  ? "Target reached & fulfilled"
+                  : pot.status === "refunded"
+                    ? "Cancelled & refunded"
+                    : `${formatNgn(remaining)} remaining`}
+              </span>
+            </div>
+          </div>
+
+          {/* Verified Fulfillment Target */}
+          <div className="mt-6 rounded-2xl border border-white/10 bg-white/[0.06] p-4">
+            <div className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+              <ShieldCheck size={15} weight="fill" />
+              <span>Verified Payment Destination</span>
+            </div>
+
+            {pot.electricityDetails && (
+              <div className="grid gap-3 text-xs sm:grid-cols-3">
+                <div>
+                  <div className="text-white/50">Provider</div>
+                  <div className="mt-0.5 font-semibold text-white">
+                    {pot.electricityDetails.providerName}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-white/50">Meter Number</div>
+                  <div className="mt-0.5 font-mono font-semibold text-white">
+                    {pot.electricityDetails.meterNumber} (
+                    {pot.electricityDetails.meterType})
+                  </div>
+                </div>
+                <div>
+                  <div className="text-white/50">Meter Holder</div>
+                  <div className="mt-0.5 font-semibold text-white">
+                    {pot.electricityDetails.customerName}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {pot.dataDetails && (
+              <div className="grid gap-3 text-xs sm:grid-cols-3">
+                <div>
+                  <div className="text-white/50">Network</div>
+                  <div className="mt-0.5 font-semibold text-white">
+                    {pot.dataDetails.providerName}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-white/50">Bundle Plan</div>
+                  <div className="mt-0.5 font-semibold text-white">
+                    {pot.dataDetails.planName}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-white/50">Router / SIM Number</div>
+                  <div className="mt-0.5 font-mono font-semibold text-white">
+                    {pot.dataDetails.phoneNumber}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {pot.payoutDetails && (
+              <div className="grid gap-3 text-xs sm:grid-cols-3">
+                <div>
+                  <div className="text-white/50">Recipient Bank</div>
+                  <div className="mt-0.5 font-semibold text-white">
+                    {pot.payoutDetails.bankName}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-white/50">Account Number</div>
+                  <div className="mt-0.5 font-mono font-semibold text-white">
+                    {pot.payoutDetails.accountNumber}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-white/50">Verified Account Name</div>
+                  <div className="mt-0.5 font-semibold text-white">
+                    {pot.payoutDetails.accountName}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </section>
-      )}
 
-      {/* Roommate Contributions Ledger */}
-      <section className="rumi-card mt-6 overflow-hidden">
-        <div className="flex items-center justify-between border-b border-[#EAEAEA] px-6 py-4">
-          <div>
-            <h2 className="text-sm font-semibold text-[#111111]">
-              Roommate Shares
-            </h2>
-            <p className="text-xs text-[#787774]">
-              Pay via Card, Bank Transfer, OPay, PalmPay, or USSD on Novac
-              Checkout.
-            </p>
-          </div>
-          <span className="font-mono text-xs text-[#787774]">
-            {paidCount}/{contributions.length} paid
-          </span>
-        </div>
-
-        <div className="divide-y divide-[#EAEAEA]">
-          {contributions.map((c) => (
-            <div
-              key={c._id}
-              className="flex flex-col justify-between gap-3 px-6 py-4 sm:flex-row sm:items-center"
-            >
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium text-[#111111]">
-                    {c.roommateName}
-                  </span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.06em] ${
-                      c.status === "paid"
-                        ? "bg-[#EDF3EC] text-[#346538]"
-                        : c.status === "initiated"
-                          ? "bg-[#E1F3FE] text-[#1F6C9F]"
-                          : c.status === "refunded" || c.status === "failed"
-                            ? "bg-[#FDEBEC] text-[#9F2F2D]"
-                            : "bg-[#FBF3DB] text-[#956400]"
-                    }`}
-                  >
-                    {c.status}
-                  </span>
-                </div>
-                <div className="mt-0.5 text-xs text-[#787774]">
-                  {c.roommateEmail}
-                  {c.novacChannel ? ` • Paid via ${c.novacChannel}` : ""}
-                  {c.refundReference ? ` • Refund ${c.refundReference}` : ""}
-                </div>
-                {c.transactionReference && (
-                  <div className="mt-0.5 font-mono text-[10px] text-[#787774]">
-                    REF: {c.transactionReference}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex items-center gap-3">
-                <span className="font-mono text-sm font-semibold text-[#111111]">
-                  {formatNgn(c.expectedAmount)}
+        {/* Fulfillment Receipt / Electricity Token */}
+        {pot.fulfillment && (
+          <section className="mt-6 rounded-[24px] border border-[#0B7A43]/20 bg-[#E7F7EE] p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#0B7A43]">
+                <Receipt size={18} weight="fill" />
+                <span className="font-display text-sm font-bold">
+                  Auto-Fulfillment Complete
                 </span>
-
-                {c.status === "paid" ? (
-                  <span className="inline-flex items-center gap-1 rounded-[6px] bg-[#EDF3EC] px-3 py-1.5 text-xs font-medium text-[#346538]">
-                    <CheckCircle size={14} weight="fill" />
-                    <span>Cleared</span>
-                  </span>
-                ) : pot.status === "collecting" ? (
-                  <div className="flex items-center gap-2">
-                    {c.status === "initiated" && c.transactionReference && (
-                      <button
-                        type="button"
-                        disabled={verifyingRef === c.transactionReference}
-                        onClick={() =>
-                          handleManualVerify(c.transactionReference!)
-                        }
-                        className="inline-flex items-center gap-1 rounded-[6px] border border-[#EAEAEA] bg-[#FFFFFF] px-2.5 py-1.5 text-xs font-medium text-[#111111] transition hover:border-[#D4D4D0]"
-                      >
-                        <ArrowsClockwise size={13} weight="bold" />
-                        <span>
-                          {verifyingRef === c.transactionReference
-                            ? "Checking..."
-                            : "Verify"}
-                        </span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={payingId === c._id}
-                      onClick={() => handlePayShare(c._id)}
-                      className="rounded-[6px] bg-[#111111] px-3.5 py-1.5 text-xs font-medium text-[#FFFFFF] transition hover:bg-[#333333] active:scale-[0.98] disabled:opacity-50"
-                    >
-                      {payingId === c._id
-                        ? "Redirecting..."
-                        : `Pay ${formatNgn(c.expectedAmount)}`}
-                    </button>
-                  </div>
-                ) : null}
               </div>
+              <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#0B7A43]">
+                {pot.fulfillment.mode === "live_novac"
+                  ? "Confirmed"
+                  : "Test Mode"}
+              </span>
             </div>
-          ))}
-        </div>
-      </section>
 
-      {/* Secondary Row: Dedicated Virtual Account + Cancel/Refund Controls */}
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-        <div className="rumi-card p-6">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#787774]">
-              Direct Bank Transfer Option
-            </span>
-            <span className="font-mono text-[10px] text-[#787774]">
-              POST /api/v1/virtual-account
-            </span>
-          </div>
-
-          {pot.virtualAccount ? (
-            <div className="mt-4 rounded-lg border border-[#EAEAEA] bg-[#FBFBFA] p-4">
-              <div className="text-xs text-[#787774]">
-                {pot.virtualAccount.bankName}
-              </div>
-              <div className="mt-1 flex items-center justify-between">
-                <span className="font-mono text-lg font-semibold text-[#111111]">
-                  {pot.virtualAccount.accountNumber}
-                </span>
+            {pot.fulfillment.token && (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm">
+                <div>
+                  <div className="text-xs font-medium text-[#656B72]">
+                    Prepaid Meter Token{" "}
+                    {pot.fulfillment.units ? `· ${pot.fulfillment.units}` : ""}
+                  </div>
+                  <div className="mt-1 font-mono text-2xl font-bold tracking-wider text-[#191C1F]">
+                    {pot.fulfillment.token}
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() =>
-                    copyText("va", pot.virtualAccount?.accountNumber ?? "")
+                    copyText("token", pot.fulfillment?.token ?? "")
                   }
-                  className="inline-flex items-center gap-1 rounded border border-[#EAEAEA] bg-[#FFFFFF] px-2.5 py-1 text-[11px] font-medium text-[#111111]"
+                  className="rumi-pill-dark px-5 py-2.5 text-xs"
                 >
-                  {copiedLabel === "va" ? (
-                    <Check size={12} weight="bold" className="text-[#346538]" />
+                  {copiedLabel === "token" ? (
+                    <Check size={14} weight="bold" />
                   ) : (
-                    <Copy size={12} weight="bold" />
+                    <Copy size={14} weight="bold" />
                   )}
-                  <span>{copiedLabel === "va" ? "Copied" : "Copy"}</span>
+                  <span>
+                    {copiedLabel === "token" ? "Token Copied" : "Copy Token"}
+                  </span>
                 </button>
               </div>
-              <div className="mt-1 text-[11px] text-[#787774]">
-                {pot.virtualAccount.accountName}
-              </div>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0B7A43]">
+              <span>{pot.fulfillment.providerMessage}</span>
+              <span className="font-mono text-[11px]">
+                REF: {pot.fulfillment.reference}
+              </span>
             </div>
-          ) : (
-            <div className="mt-3">
-              <p className="text-xs text-[#787774]">
-                Generate a dedicated NGN Virtual Account via Novac so roommates
-                can transfer directly from OPay, PalmPay, or any bank app.
+          </section>
+        )}
+
+        {/* Roommate Contributions Ledger */}
+        <section className="rumi-surface mt-6 overflow-hidden">
+          <div className="flex items-center justify-between border-b border-black/[0.06] px-6 py-5">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#191C1F]">
+                Roommate Shares
+              </h2>
+              <p className="mt-0.5 text-xs text-[#656B72]">
+                Pay via Card, Bank Transfer, OPay, PalmPay, or USSD.
               </p>
-              <button
-                type="button"
-                disabled={creatingVa || pot.status !== "collecting"}
-                onClick={handleCreateVirtualAccount}
-                className="mt-4 rounded-[6px] border border-[#EAEAEA] bg-[#FFFFFF] px-3.5 py-2 text-xs font-medium text-[#111111] transition hover:border-[#111111] disabled:opacity-40"
-              >
-                {creatingVa
-                  ? "Provisioning Account..."
-                  : "Provision Dedicated NGN Account"}
-              </button>
             </div>
-          )}
-        </div>
-
-        <div className="rumi-card p-6">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#787774]">
-              Group Safety &amp; Refunds
-            </span>
-            <span className="font-mono text-[10px] text-[#787774]">
-              POST /api/v1/refund
+            <span className="rounded-full bg-[#F5F6F8] px-3 py-1 font-mono text-xs font-semibold text-[#191C1F]">
+              {paidCount}/{contributions.length} paid
             </span>
           </div>
-          <p className="mt-3 text-xs text-[#787774]">
-            If roommates decide not to proceed before the pot hits 100%, cancel
-            the pot to trigger automatic Novac refunds for every cleared
-            contributor.
-          </p>
-          <button
-            type="button"
-            disabled={refunding || pot.status !== "collecting"}
-            onClick={handleCancelAndRefund}
-            className="mt-4 rounded-[6px] border border-[#FDEBEC] bg-[#FDEBEC] px-3.5 py-2 text-xs font-medium text-[#9F2F2D] transition hover:border-[#9F2F2D]/30 disabled:opacity-40"
-          >
-            {refunding
-              ? "Issuing Novac Refunds..."
-              : "Cancel Pot & Refund Contributors"}
-          </button>
-        </div>
-      </div>
 
-      {/* Pot-Scoped Audit Trail */}
-      {potLogs && potLogs.length > 0 && (
-        <section className="rumi-card mt-6 p-6">
-          <div className="mb-4 flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#787774]">
-              Pot Novac Verification Trail
-            </span>
-            <span className="font-mono text-[11px] text-[#787774]">
-              {potLogs.length} verified events
-            </span>
-          </div>
-          <div className="space-y-2">
-            {potLogs.map((log) => (
+          <div className="divide-y divide-black/[0.06]">
+            {contributions.map((c) => (
               <div
-                key={log._id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#EAEAEA] bg-[#FBFBFA] px-3.5 py-2.5 text-xs"
+                key={c._id}
+                className="flex flex-col justify-between gap-4 px-6 py-5 sm:flex-row sm:items-center"
               >
                 <div>
-                  <span className="font-mono text-[11px] font-medium text-[#111111]">
-                    {log.endpoint}
-                  </span>
-                  <span className="mx-2 text-[#D4D4D0]">•</span>
-                  <span className="text-[#787774]">{log.summary}</span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-display text-sm font-bold text-[#191C1F]">
+                      {c.roommateName}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                        c.status === "paid"
+                          ? "bg-[#E7F7EE] text-[#0B7A43]"
+                          : c.status === "initiated"
+                            ? "bg-[#E8F3FF] text-[#0075EB]"
+                            : c.status === "refunded" || c.status === "failed"
+                              ? "bg-[#FDECEC] text-[#B42318]"
+                              : "bg-[#FFF5DF] text-[#9A5B00]"
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-xs text-[#656B72]">
+                    {c.roommateEmail}
+                    {c.novacChannel ? ` · Paid via ${c.novacChannel}` : ""}
+                    {c.refundReference ? ` · Refund ${c.refundReference}` : ""}
+                  </div>
+                  {c.transactionReference && (
+                    <div className="mt-0.5 font-mono text-[11px] text-[#656B72]">
+                      REF: {c.transactionReference}
+                    </div>
+                  )}
                 </div>
-                <span className="font-mono text-[10px] text-[#787774]">
-                  {formatRelativeTime(log.createdAt)}
-                </span>
+
+                <div className="flex items-center gap-3">
+                  <span className="font-display tabular-nums text-base font-bold text-[#191C1F]">
+                    {formatNgn(c.expectedAmount)}
+                  </span>
+
+                  {c.status === "paid" ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F7EE] px-4 py-2 text-xs font-semibold text-[#0B7A43]">
+                      <CheckCircle size={15} weight="fill" />
+                      <span>Cleared</span>
+                    </span>
+                  ) : pot.status === "collecting" ? (
+                    <div className="flex items-center gap-2">
+                      {c.status === "initiated" && c.transactionReference && (
+                        <button
+                          type="button"
+                          disabled={verifyingRef === c.transactionReference}
+                          onClick={() =>
+                            handleManualVerify(c.transactionReference!)
+                          }
+                          className="rumi-pill-outline px-3.5 py-2 text-xs"
+                        >
+                          <ArrowsClockwise size={13} weight="bold" />
+                          <span>
+                            {verifyingRef === c.transactionReference
+                              ? "Checking..."
+                              : "Verify"}
+                          </span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={payingId === c._id}
+                        onClick={() => handlePayShare(c._id)}
+                        className="rumi-pill-dark px-5 py-2 text-xs"
+                      >
+                        {payingId === c._id
+                          ? "Redirecting..."
+                          : `Pay ${formatNgn(c.expectedAmount)}`}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
               </div>
             ))}
           </div>
         </section>
-      )}
+
+        {/* Secondary Row: Virtual Account & Refund Controls */}
+        <div className="mt-6 grid gap-5 md:grid-cols-2">
+          <div className="rumi-surface p-6">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-bold text-[#191C1F]">
+                Direct Bank Transfer
+              </h3>
+              <span className="rounded-full bg-[#F5F6F8] px-2.5 py-0.5 text-[10px] font-semibold text-[#525860]">
+                Dedicated NGN Account
+              </span>
+            </div>
+
+            {pot.virtualAccount ? (
+              <div className="mt-4 rounded-2xl bg-[#F5F6F8] p-4">
+                <div className="text-xs text-[#656B72]">
+                  {pot.virtualAccount.bankName}
+                </div>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <span className="font-mono text-xl font-bold text-[#191C1F]">
+                    {pot.virtualAccount.accountNumber}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      copyText("va", pot.virtualAccount?.accountNumber ?? "")
+                    }
+                    className="rumi-pill-outline px-3 py-1.5 text-xs"
+                  >
+                    {copiedLabel === "va" ? (
+                      <Check size={13} weight="bold" className="text-[#0B7A43]" />
+                    ) : (
+                      <Copy size={13} weight="bold" />
+                    )}
+                    <span>{copiedLabel === "va" ? "Copied" : "Copy"}</span>
+                  </button>
+                </div>
+                <div className="mt-1 text-xs text-[#656B72]">
+                  {pot.virtualAccount.accountName}
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3">
+                <p className="text-xs leading-relaxed text-[#656B72]">
+                  Generate a dedicated NGN account number for this pot so
+                  roommates can transfer straight from OPay, PalmPay, or any
+                  bank app.
+                </p>
+                <button
+                  type="button"
+                  disabled={creatingVa || pot.status !== "collecting"}
+                  onClick={handleCreateVirtualAccount}
+                  className="rumi-pill-outline mt-4 px-5 py-2.5 text-xs disabled:opacity-40"
+                >
+                  {creatingVa
+                    ? "Provisioning Account..."
+                    : "Provision Dedicated NGN Account"}
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="rumi-surface p-6">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-bold text-[#191C1F]">
+                Group Safety &amp; Refunds
+              </h3>
+              <span className="rounded-full bg-[#F5F6F8] px-2.5 py-0.5 text-[10px] font-semibold text-[#525860]">
+                Protected
+              </span>
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-[#656B72]">
+              If roommates cancel before the pot hits 100%, one tap automatically
+              refunds everyone who already paid.
+            </p>
+            <button
+              type="button"
+              disabled={refunding || pot.status !== "collecting"}
+              onClick={handleCancelAndRefund}
+              className="mt-4 inline-flex items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 font-display text-xs font-semibold text-[#B42318] transition hover:bg-[#FAD4D4] disabled:opacity-40"
+            >
+              {refunding
+                ? "Processing Refunds..."
+                : "Cancel Pot & Refund Everyone"}
+            </button>
+          </div>
+        </div>
+
+        {/* Pot Activity History */}
+        {potLogs && potLogs.length > 0 && (
+          <section className="rumi-surface mt-6 p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-display text-sm font-bold text-[#191C1F]">
+                Pot Activity
+              </h3>
+              <span className="text-xs text-[#656B72]">
+                {potLogs.length} updates
+              </span>
+            </div>
+            <div className="space-y-2">
+              {potLogs.map((log) => (
+                <div
+                  key={log._id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F6F8] px-4 py-3 text-xs"
+                >
+                  <span className="text-[#191C1F]">{log.summary}</span>
+                  <span className="text-[11px] text-[#656B72]">
+                    {formatRelativeTime(log.createdAt)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
     </div>
   );
 }

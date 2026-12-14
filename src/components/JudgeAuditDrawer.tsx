@@ -42,17 +42,18 @@ export function JudgeAuditDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/20 backdrop-blur-[2px]">
-      <div className="flex h-full w-full max-w-lg flex-col border-l border-[#EAEAEA] bg-[#FFFFFF]">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#EAEAEA] px-6 py-4">
-          <div className="flex items-center gap-2.5">
-            <TerminalWindow size={18} weight="bold" className="text-[#111111]" />
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-sm">
+      <div className="flex h-full w-full max-w-lg flex-col bg-white text-[#191C1F] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-black/[0.06] px-6 py-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-[#191C1F] text-white">
+              <TerminalWindow size={18} weight="bold" />
+            </div>
             <div>
-              <h2 className="text-sm font-semibold tracking-tight text-[#111111]">
-                Novac API Audit &amp; Sandbox Drawer
+              <h2 className="font-display text-sm font-bold text-[#191C1F]">
+                Novac API Audit &amp; Sandbox
               </h2>
-              <p className="text-xs text-[#787774]">
+              <p className="text-xs text-[#656B72]">
                 Live Convex stream of server-verified Novac calls
               </p>
             </div>
@@ -61,32 +62,31 @@ export function JudgeAuditDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close drawer"
-            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#EAEAEA] text-[#111111] transition hover:bg-[#F7F6F3]"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F5F6F8] text-[#191C1F] transition hover:bg-black/10"
           >
-            <X size={15} weight="bold" />
+            <X size={16} weight="bold" />
           </button>
         </div>
 
-        {/* Sandbox Credentials Helper */}
-        <div className="border-b border-[#EAEAEA] bg-[#FBFBFA] px-6 py-4">
+        <div className="border-b border-black/[0.06] bg-[#F5F6F8] px-6 py-5">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#787774]">
+            <span className="font-display text-xs font-bold text-[#191C1F]">
               Novac Sandbox Test Credentials
             </span>
             <span
-              className={`rounded-full px-2.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.06em] ${
+              className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
                 novacMode === "live"
-                  ? "bg-[#EDF3EC] text-[#346538]"
+                  ? "bg-[#E7F7EE] text-[#0B7A43]"
                   : novacMode === "test"
-                    ? "bg-[#E1F3FE] text-[#1F6C9F]"
-                    : "bg-[#FBF3DB] text-[#956400]"
+                    ? "bg-[#E8F3FF] text-[#0075EB]"
+                    : "bg-[#FFF5DF] text-[#9A5B00]"
               }`}
             >
               {novacMode === "live"
                 ? "Live Keys Active"
                 : novacMode === "test"
                   ? "Sandbox Keys Active"
-                  : "Keys Not Set in .env.local"}
+                  : "Keys Not Set"}
             </span>
           </div>
 
@@ -96,93 +96,97 @@ export function JudgeAuditDrawer({
                 key={item.label}
                 type="button"
                 onClick={() => handleCopy(item.label, item.value)}
-                className="flex items-center justify-between rounded-md border border-[#EAEAEA] bg-[#FFFFFF] px-3 py-2 text-left transition hover:border-[#D4D4D0]"
+                className="flex items-center justify-between rounded-2xl border border-black/[0.06] bg-white px-3.5 py-2.5 text-left transition hover:border-black/25"
               >
                 <div>
-                  <div className="text-[10px] uppercase tracking-[0.05em] text-[#787774]">
+                  <div className="text-[10px] font-medium text-[#656B72]">
                     {item.label}
                   </div>
-                  <div className="font-mono text-xs font-medium text-[#111111]">
+                  <div className="font-mono text-xs font-semibold text-[#191C1F]">
                     {item.value}
                   </div>
                 </div>
                 {copiedKey === item.label ? (
-                  <Check size={14} weight="bold" className="text-[#346538]" />
+                  <Check size={14} weight="bold" className="text-[#0B7A43]" />
                 ) : (
-                  <Copy size={14} weight="bold" className="text-[#787774]" />
+                  <Copy size={14} weight="bold" className="text-[#656B72]" />
                 )}
               </button>
             ))}
           </div>
 
-          <div className="mt-3 flex items-center gap-2 rounded-md border border-[#EAEAEA] bg-[#FFFFFF] px-3 py-2 text-[11px] text-[#787774]">
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white px-3.5 py-2.5 text-[11px] text-[#525860]">
             <ShieldCheck
-              size={14}
-              weight="bold"
-              className="shrink-0 text-[#346538]"
+              size={15}
+              weight="fill"
+              className="shrink-0 text-[#0B7A43]"
             />
             <span>
-              Webhook endpoint{" "}
-              <code className="font-mono text-[#111111]">
+              Webhook{" "}
+              <code className="font-mono font-semibold text-[#191C1F]">
                 /api/webhooks/novac
               </code>{" "}
-              enforces Novac IP{" "}
-              <code className="font-mono text-[#111111]">18.233.137.110</code> +
-              server-side Verify API.
+              enforces IP{" "}
+              <code className="font-mono font-semibold text-[#191C1F]">
+                18.233.137.110
+              </code>{" "}
+              + Verify API.
             </span>
           </div>
         </div>
 
-        {/* Live Audit Stream */}
-        <div className="flex-1 overflow-y-auto px-6 py-4">
+        <div className="flex-1 overflow-y-auto px-6 py-5">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#787774]">
+            <span className="font-display text-xs font-bold text-[#191C1F]">
               Real-Time Event Log ({logs?.length ?? 0})
             </span>
-            <span className="font-mono text-[11px] text-[#787774]">
+            <span className="font-mono text-[11px] text-[#656B72]">
               Convex live query
             </span>
           </div>
 
           {!logs ? (
-            <div className="py-10 text-center text-xs text-[#787774]">
+            <div className="py-10 text-center text-xs text-[#656B72]">
               Connecting to Convex audit stream...
             </div>
           ) : logs.length === 0 ? (
-            <div className="rounded-lg border border-[#EAEAEA] p-6 text-center text-xs text-[#787774]">
+            <div className="rounded-2xl bg-[#F5F6F8] p-6 text-center text-xs text-[#656B72]">
               No Novac API events yet. Validate a meter, create a pot, or
-              initiate a checkout to see live verified events appear here.
+              initiate a checkout to see live verified events here.
             </div>
           ) : (
             <div className="space-y-2.5">
               {logs.map((entry) => (
                 <div
                   key={entry._id}
-                  className="rounded-lg border border-[#EAEAEA] bg-[#FBFBFA] p-3.5"
+                  className="rounded-2xl bg-[#F5F6F8] p-4"
                 >
                   <div className="mb-1.5 flex items-center justify-between gap-2">
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-[0.06em] ${
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
                         entry.status === "success"
-                          ? "bg-[#EDF3EC] text-[#346538]"
+                          ? "bg-[#E7F7EE] text-[#0B7A43]"
                           : entry.status === "pending"
-                            ? "bg-[#FBF3DB] text-[#956400]"
-                            : "bg-[#FDEBEC] text-[#9F2F2D]"
+                            ? "bg-[#FFF5DF] text-[#9A5B00]"
+                            : "bg-[#FDECEC] text-[#B42318]"
                       }`}
                     >
                       {entry.eventType.replace(/_/g, " ")}
                     </span>
-                    <span className="font-mono text-[11px] text-[#787774]">
+                    <span className="font-mono text-[11px] text-[#656B72]">
                       {formatRelativeTime(entry.createdAt)}
                     </span>
                   </div>
-                  <div className="font-mono text-[11px] font-medium text-[#111111]">
+                  <div className="font-mono text-xs font-semibold text-[#191C1F]">
                     {entry.endpoint}
                   </div>
-                  <p className="mt-1 text-xs text-[#787774]">{entry.summary}</p>
+                  <p className="mt-1 text-xs text-[#525860]">{entry.summary}</p>
                   {entry.reference && (
-                    <div className="mt-1.5 font-mono text-[10px] text-[#787774]">
-                      REF: <span className="text-[#111111]">{entry.reference}</span>
+                    <div className="mt-1.5 font-mono text-[11px] text-[#656B72]">
+                      REF:{" "}
+                      <span className="font-semibold text-[#191C1F]">
+                        {entry.reference}
+                      </span>
                     </div>
                   )}
                 </div>

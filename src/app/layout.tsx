@@ -1,15 +1,17 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
-import "@fontsource/instrument-serif/400.css";
+import "@fontsource-variable/plus-jakarta-sans";
+import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 import { ConvexClientProvider } from "@/components/ConvexClientProvider";
 import { Navbar } from "@/components/Navbar";
 
 export const metadata: Metadata = {
-  title: "rumi. — Shared hostel bills, auto-paid via Novac",
+  title: "rumi — Split flat bills without chasing alerts",
   description:
-    "Pool IBEDC prepaid electricity, shared MiFi data, and hostel rent with roommates on OAU campus. Powered by Novac Payment API and real-time Convex sync.",
+    "Pool prepaid electricity, shared MiFi data, and house bills with roommates. Everyone pays their share, and your bill settles automatically.",
 };
 
 export default function RootLayout({
@@ -22,11 +24,20 @@ export default function RootLayout({
       lang="en"
       className={`${GeistSans.variable} ${GeistMono.variable}`}
     >
-      <body className="min-h-screen bg-[#F7F6F3] text-[#111111] antialiased">
-        <ConvexClientProvider>
-          <Navbar />
-          <main>{children}</main>
-        </ConvexClientProvider>
+      <body className="min-h-screen bg-white text-[#191C1F] antialiased">
+        <ClerkProvider
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl="/"
+          signUpFallbackRedirectUrl="/"
+        >
+          <ConvexClientProvider>
+            <Suspense fallback={null}>
+              <Navbar />
+            </Suspense>
+            <main>{children}</main>
+          </ConvexClientProvider>
+        </ClerkProvider>
       </body>
     </html>
   );
