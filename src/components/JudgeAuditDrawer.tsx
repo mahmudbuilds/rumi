@@ -11,6 +11,7 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import { formatRelativeTime } from "@/lib/format";
+import { useConvexConfigured } from "./ConvexClientProvider";
 
 const SANDBOX_FIELDS = [
   { label: "Test Card", value: "5555555555554444" },
@@ -20,6 +21,72 @@ const SANDBOX_FIELDS = [
   { label: "OTP", value: "123456" },
   { label: "Decline Card", value: "1234567898765432" },
 ];
+
+function AuditEventLogStream() {
+  const logs = useQuery(api.audit.listRecent, { limit: 35 });
+
+  return (
+    <div className="flex-1 overflow-y-auto px-6 py-5">
+      <div className="mb-3 flex items-center justify-between">
+        <span className="font-display text-xs font-bold text-[#191C1F]">
+          Real-Time Event Log ({logs?.length ?? 0})
+        </span>
+        <span className="font-mono text-[11px] text-[#656B72]">
+          Convex live query
+        </span>
+      </div>
+
+      {!logs ? (
+        <div className="py-10 text-center text-xs text-[#656B72]">
+          Connecting to Convex audit stream...
+        </div>
+      ) : logs.length === 0 ? (
+        <div className="rounded-2xl bg-[#F5F6F8] p-6 text-center text-xs text-[#656B72]">
+          No Novac API events yet. Validate a meter, create a pot, or
+          initiate a checkout to see live verified events here.
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {logs.map((entry) => (
+            <div
+              key={entry._id}
+              className="rounded-2xl bg-[#F5F6F8] p-4"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                    entry.status === "success"
+                      ? "bg-[#E7F7EE] text-[#0B7A43]"
+                      : entry.status === "pending"
+                        ? "bg-[#FFF5DF] text-[#9A5B00]"
+                        : "bg-[#FDECEC] text-[#B42318]"
+                  }`}
+                >
+                  {entry.eventType.replace(/_/g, " ")}
+                </span>
+                <span className="font-mono text-[11px] text-[#656B72]">
+                  {formatRelativeTime(entry.createdAt)}
+                </span>
+              </div>
+              <div className="font-mono text-xs font-semibold text-[#191C1F]">
+                {entry.endpoint}
+              </div>
+              <p className="mt-1 text-xs text-[#525860]">{entry.summary}</p>
+              {entry.reference && (
+                <div className="mt-1.5 font-mono text-[11px] text-[#656B72]">
+                  REF:{" "}
+                  <span className="font-semibold text-[#191C1F]">
+                    {entry.reference}
+                  </span>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function JudgeAuditDrawer({
   open,
@@ -31,7 +98,7 @@ export function JudgeAuditDrawer({
   novacMode: "test" | "live" | "unconfigured";
 }) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const logs = useQuery(api.audit.listRecent, { limit: 35 });
+  const convexConfigured = useConvexConfigured();
 
   if (!open) return null;
 
@@ -135,65 +202,27 @@ export function JudgeAuditDrawer({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="font-display text-xs font-bold text-[#191C1F]">
-              Real-Time Event Log ({logs?.length ?? 0})
-            </span>
-            <span className="font-mono text-[11px] text-[#656B72]">
-              Convex live query
-            </span>
-          </div>
-
-          {!logs ? (
-            <div className="py-10 text-center text-xs text-[#656B72]">
-              Connecting to Convex audit stream...
+        {convexConfigured ? (
+          <AuditEventLogStream />
+        ) : (
+          <div className="flex-1 overflow-y-auto px-6 py-5">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="font-display text-xs font-bold text-[#191C1F]">
+                Real-Time Event Log (0)
+              </span>
+              <span className="font-mono text-[11px] text-[#656B72]">
+                Convex offline
+              </span>
             </div>
-          ) : logs.length === 0 ? (
             <div className="rounded-2xl bg-[#F5F6F8] p-6 text-center text-xs text-[#656B72]">
-              No Novac API events yet. Validate a meter, create a pot, or
-              initiate a checkout to see live verified events here.
+              Convex is not configured yet. Set{" "}
+              <code className="font-mono font-semibold text-[#191C1F]">
+                NEXT_PUBLIC_CONVEX_URL
+              </code>{" "}
+              to stream live Novac API events.
             </div>
-          ) : (
-            <div className="space-y-2.5">
-              {logs.map((entry) => (
-                <div
-                  key={entry._id}
-                  className="rounded-2xl bg-[#F5F6F8] p-4"
-                >
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                        entry.status === "success"
-                          ? "bg-[#E7F7EE] text-[#0B7A43]"
-                          : entry.status === "pending"
-                            ? "bg-[#FFF5DF] text-[#9A5B00]"
-                            : "bg-[#FDECEC] text-[#B42318]"
-                      }`}
-                    >
-                      {entry.eventType.replace(/_/g, " ")}
-                    </span>
-                    <span className="font-mono text-[11px] text-[#656B72]">
-                      {formatRelativeTime(entry.createdAt)}
-                    </span>
-                  </div>
-                  <div className="font-mono text-xs font-semibold text-[#191C1F]">
-                    {entry.endpoint}
-                  </div>
-                  <p className="mt-1 text-xs text-[#525860]">{entry.summary}</p>
-                  {entry.reference && (
-                    <div className="mt-1.5 font-mono text-[11px] text-[#656B72]">
-                      REF:{" "}
-                      <span className="font-semibold text-[#191C1F]">
-                        {entry.reference}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -24,6 +24,7 @@ import { api } from "../../convex/_generated/api";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
 import { RevolutHero } from "./RevolutHero";
 import { JudgeAuditDrawer } from "./JudgeAuditDrawer";
+import { useConvexConfigured } from "./ConvexClientProvider";
 
 type ShowcaseTab = "electricity" | "data" | "payout";
 
@@ -149,8 +150,122 @@ function StatusPill({ status }: { status: string }) {
   );
 }
 
-export function HomeClient() {
+function EmptyPotsState() {
+  return (
+    <div className="rumi-surface px-8 py-16 text-center">
+      <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#F5F6F8] text-[#191C1F]">
+        <Sparkle size={26} weight="fill" />
+      </div>
+      <h3 className="font-display mt-5 text-2xl font-bold text-[#191C1F]">
+        No active pots yet
+      </h3>
+      <p className="mx-auto mt-2 max-w-md text-sm text-[#525860]">
+        Start the first electricity, shared MiFi data, or house rent pot and
+        drop the link in your roommate group chat.
+      </p>
+      <Link href="/create" className="rumi-pill-dark mt-7 px-7 py-3 text-sm">
+        <Plus size={15} weight="bold" />
+        <span>Start a Pot</span>
+      </Link>
+    </div>
+  );
+}
+
+function ActivePotsList() {
   const pots = useQuery(api.pots.listRecent, { limit: 12 });
+
+  if (!pots) {
+    return (
+      <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+        {[0, 1, 2].map((idx) => (
+          <div
+            key={idx}
+            className="h-64 animate-pulse rounded-[24px] bg-white"
+          />
+        ))}
+      </div>
+    );
+  }
+
+  if (pots.length === 0) {
+    return <EmptyPotsState />;
+  }
+
+  return (
+    <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+      {pots.map(({ pot, paidCount, totalContributors }) => {
+        const pct = Math.min(
+          100,
+          Math.round((pot.collectedAmount / pot.targetAmount) * 100),
+        );
+
+        return (
+          <Link
+            key={pot._id}
+            href={`/pot/${pot.slug}`}
+            className="rumi-surface group relative flex flex-col justify-between p-6 transition-all duration-300 hover:-translate-y-1 hover:border-black/20"
+          >
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <CategoryPill category={pot.category} />
+                <StatusPill status={pot.status} />
+              </div>
+
+              <h3 className="font-display mt-5 text-xl font-bold tracking-[-0.02em] text-[#191C1F]">
+                {pot.title}
+              </h3>
+              <p className="mt-1 text-xs text-[#656B72]">
+                {pot.hostelOrArea} · {pot.creatorName}
+              </p>
+            </div>
+
+            <div className="mt-8">
+              <div className="flex items-baseline justify-between">
+                <div>
+                  <span className="font-display tabular-nums text-2xl font-bold text-[#191C1F]">
+                    {formatNgn(pot.collectedAmount)}
+                  </span>
+                  <span className="ml-1.5 font-mono text-xs text-[#656B72]">
+                    / {formatNgn(pot.targetAmount)}
+                  </span>
+                </div>
+                <span className="font-mono text-xs font-semibold text-[#191C1F]">
+                  {pct}%
+                </span>
+              </div>
+
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
+                <div
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    pot.status === "fulfilled"
+                      ? "bg-[#0B7A43]"
+                      : pot.status === "refunded"
+                        ? "bg-[#B42318]"
+                        : "bg-[#191C1F]"
+                  }`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+
+              <div className="mt-5 flex items-center justify-between">
+                <div className="text-xs text-[#656B72]">
+                  {paidCount} of {totalContributors} paid ·{" "}
+                  <span>{formatRelativeTime(pot.createdAt)}</span>
+                </div>
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F5F6F8] text-[#191C1F] transition group-hover:bg-[#191C1F] group-hover:text-white">
+                  <ArrowRight size={15} weight="bold" />
+                </span>
+              </div>
+            </div>
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+export function HomeClient() {
+  const convexConfigured = useConvexConfigured();
   const [activeTab, setActiveTab] = useState<ShowcaseTab>("electricity");
   const [auditOpen, setAuditOpen] = useState(false);
   const [novacMode, setNovacMode] = useState<"test" | "live" | "unconfigured">(
@@ -424,106 +539,7 @@ export function HomeClient() {
           </div>
 
           <div className="mt-12">
-            {!pots ? (
-              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {[0, 1, 2].map((idx) => (
-                  <div
-                    key={idx}
-                    className="h-64 animate-pulse rounded-[24px] bg-white"
-                  />
-                ))}
-              </div>
-            ) : pots.length === 0 ? (
-              <div className="rumi-surface px-8 py-16 text-center">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#F5F6F8] text-[#191C1F]">
-                  <Sparkle size={26} weight="fill" />
-                </div>
-                <h3 className="font-display mt-5 text-2xl font-bold text-[#191C1F]">
-                  No active pots yet
-                </h3>
-                <p className="mx-auto mt-2 max-w-md text-sm text-[#525860]">
-                  Start the first electricity, shared MiFi data, or house rent
-                  pot and drop the link in your roommate group chat.
-                </p>
-                <Link
-                  href="/create"
-                  className="rumi-pill-dark mt-7 px-7 py-3 text-sm"
-                >
-                  <Plus size={15} weight="bold" />
-                  <span>Start a Pot</span>
-                </Link>
-              </div>
-            ) : (
-              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {pots.map(({ pot, paidCount, totalContributors }) => {
-                  const pct = Math.min(
-                    100,
-                    Math.round((pot.collectedAmount / pot.targetAmount) * 100),
-                  );
-
-                  return (
-                    <Link
-                      key={pot._id}
-                      href={`/pot/${pot.slug}`}
-                      className="rumi-surface group relative flex flex-col justify-between p-6 transition-all duration-300 hover:-translate-y-1 hover:border-black/20"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <CategoryPill category={pot.category} />
-                          <StatusPill status={pot.status} />
-                        </div>
-
-                        <h3 className="font-display mt-5 text-xl font-bold tracking-[-0.02em] text-[#191C1F]">
-                          {pot.title}
-                        </h3>
-                        <p className="mt-1 text-xs text-[#656B72]">
-                          {pot.hostelOrArea} · {pot.creatorName}
-                        </p>
-                      </div>
-
-                      <div className="mt-8">
-                        <div className="flex items-baseline justify-between">
-                          <div>
-                            <span className="font-display tabular-nums text-2xl font-bold text-[#191C1F]">
-                              {formatNgn(pot.collectedAmount)}
-                            </span>
-                            <span className="ml-1.5 font-mono text-xs text-[#656B72]">
-                              / {formatNgn(pot.targetAmount)}
-                            </span>
-                          </div>
-                          <span className="font-mono text-xs font-semibold text-[#191C1F]">
-                            {pct}%
-                          </span>
-                        </div>
-
-                        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
-                          <div
-                            className={`h-full rounded-full transition-all duration-500 ${
-                              pot.status === "fulfilled"
-                                ? "bg-[#0B7A43]"
-                                : pot.status === "refunded"
-                                  ? "bg-[#B42318]"
-                                  : "bg-[#191C1F]"
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-
-                        <div className="mt-5 flex items-center justify-between">
-                          <div className="text-xs text-[#656B72]">
-                            {paidCount} of {totalContributors} paid ·{" "}
-                            <span>{formatRelativeTime(pot.createdAt)}</span>
-                          </div>
-                          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F5F6F8] text-[#191C1F] transition group-hover:bg-[#191C1F] group-hover:text-white">
-                            <ArrowRight size={15} weight="bold" />
-                          </span>
-                        </div>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
+            {convexConfigured ? <ActivePotsList /> : <EmptyPotsState />}
           </div>
         </div>
       </section>

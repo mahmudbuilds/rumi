@@ -22,8 +22,36 @@ import {
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
+import { useConvexConfigured } from "./ConvexClientProvider";
 
 export function PotDetailClient({ slug }: { slug: string }) {
+  const convexConfigured = useConvexConfigured();
+
+  if (!convexConfigured) {
+    return (
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F5F6F8] px-5 text-center">
+        <h1 className="font-display text-3xl font-bold text-[#191C1F]">
+          Live pots unavailable
+        </h1>
+        <p className="mt-2 max-w-md text-sm text-[#656B72]">
+          Convex is not configured for this deployment. Set{" "}
+          <code className="font-mono text-xs text-[#191C1F]">
+            NEXT_PUBLIC_CONVEX_URL
+          </code>{" "}
+          to connect to your live pots database.
+        </p>
+        <Link href="/" className="rumi-pill-dark mt-6 px-6 py-3 text-sm">
+          <ArrowLeft size={15} weight="bold" />
+          <span>Back to rumi</span>
+        </Link>
+      </div>
+    );
+  }
+
+  return <PotDetailContent slug={slug} />;
+}
+
+function PotDetailContent({ slug }: { slug: string }) {
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
   const refParam = searchParams.get("ref");
