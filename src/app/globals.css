@@ -19,7 +19,7 @@
 
 @theme inline {
   --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
-  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-serif: "Instrument Serif", Georgia, serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 }
 

@@ -1,12 +1,20 @@
 import { Suspense } from "react";
 import { PotDetailClient } from "@/components/PotDetailClient";
 
-export default async function PotDetailPage({
+async function PotPageLoader({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
+  return <PotDetailClient slug={slug} />;
+}
+
+export default function PotDetailPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
   return (
     <Suspense
       fallback={
@@ -15,7 +23,7 @@ export default async function PotDetailPage({
         </div>
       }
     >
-      <PotDetailClient slug={slug} />
+      <PotPageLoader params={params} />
     </Suspense>
   );
 }

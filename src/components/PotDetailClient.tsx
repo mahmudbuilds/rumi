@@ -19,8 +19,8 @@ import {
   WarningCircle,
   WifiHigh,
 } from "@phosphor-icons/react";
-import { api } from "../../../../convex/_generated/api";
-import type { Id } from "../../../../convex/_generated/dataModel";
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
 
 export function PotDetailClient({ slug }: { slug: string }) {
