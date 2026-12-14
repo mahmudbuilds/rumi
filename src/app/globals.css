@@ -1,43 +1,41 @@
 @import "tailwindcss";
 
 :root {
-  --canvas: #f7f6f3;
-  --surface: #ffffff;
-  --surface-muted: #f9f9f8;
-  --border: #eaeaea;
-  --ink: #111111;
-  --ink-body: #2f3437;
-  --ink-muted: #787774;
-
-  --pastel-green-bg: #edf3ec;
-  --pastel-green-ink: #346538;
-  --pastel-yellow-bg: #fbf3db;
-  --pastel-yellow-ink: #956400;
-  --pastel-blue-bg: #e1f3fe;
-  --pastel-blue-ink: #1f6c9f;
-  --pastel-red-bg: #fdebeb;
-  --pastel-red-ink: #9f2f2d;
+  --bg-canvas: #F7F6F3;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #FBFBFA;
+  --border-hairline: #EAEAEA;
+  --text-primary: #111111;
+  --text-secondary: #787774;
+  --pastel-green-bg: #EDF3EC;
+  --pastel-green-fg: #346538;
+  --pastel-yellow-bg: #FBF3DB;
+  --pastel-yellow-fg: #956400;
+  --pastel-blue-bg: #E1F3FE;
+  --pastel-blue-fg: #1F6C9F;
+  --pastel-red-bg: #FDEBEC;
+  --pastel-red-fg: #9F2F2D;
 }
 
 @theme inline {
-  --color-canvas: var(--canvas);
-  --color-surface: var(--surface);
-  --color-surface-muted: var(--surface-muted);
-  --color-border: var(--border);
-  --color-ink: var(--ink);
-  --color-ink-body: var(--ink-body);
-  --color-ink-muted: var(--ink-muted);
-  --font-sans: var(--font-geist-sans);
-  --font-serif: var(--font-instrument-serif);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
 html,
 body {
-  background-color: var(--canvas);
-  color: var(--ink-body);
-  font-family: var(--font-geist-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
   line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: #111111;
+  color: #FFFFFF;
 }
 
 @keyframes rumiFadeUp {
@@ -52,72 +50,17 @@ body {
 }
 
 .rumi-enter {
-  animation: rumiFadeUp 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: rumiFadeUp 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .rumi-card {
-  background-color: var(--surface);
-  border: 1px solid var(--border);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
   border-radius: 10px;
   transition: box-shadow 200ms ease, border-color 200ms ease;
 }
 
 .rumi-card-hover:hover {
-  border-color: #dcdad4;
+  border-color: #D8D8D4;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-}
-
-.rumi-btn-primary {
-  background-color: #111111;
-  color: #ffffff;
-  border-radius: 6px;
-  transition: background-color 150ms ease, transform 120ms ease;
-}
-
-.rumi-btn-primary:hover:not(:disabled) {
-  background-color: #2c2c2c;
-}
-
-.rumi-btn-primary:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.rumi-btn-secondary {
-  background-color: #ffffff;
-  color: #111111;
-  border: 1px solid #eaeaea;
-  border-radius: 6px;
-  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
-}
-
-.rumi-btn-secondary:hover:not(:disabled) {
-  background-color: #f9f9f8;
-  border-color: #d6d5d0;
-}
-
-.rumi-btn-secondary:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.rumi-input {
-  background-color: #ffffff;
-  border: 1px solid #e2e0da;
-  border-radius: 6px;
-  color: #111111;
-  transition: border-color 150ms ease;
-}
-
-.rumi-input:focus {
-  outline: none;
-  border-color: #111111;
-}
-
-.rumi-kbd {
-  border: 1px solid #eaeaea;
-  border-radius: 4px;
-  background-color: #f7f6f3;
-  font-family: var(--font-geist-mono), monospace;
-  font-size: 11px;
-  padding: 1px 5px;
-  color: #787774;
 }

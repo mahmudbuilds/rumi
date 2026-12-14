@@ -18,13 +18,12 @@ const instrumentSerif = Instrument_Serif({
   variable: "--font-instrument-serif",
   subsets: ["latin"],
   weight: "400",
-  style: ["normal", "italic"],
 });
 
 export const metadata: Metadata = {
-  title: "rumi. — Shared Light, Wi-Fi & Hostel Pots for OAU",
+  title: "rumi. — Shared hostel bills, auto-paid via Novac",
   description:
-    "Pool roommate shares with Novac Payment and automatically buy IBEDC electricity tokens, shared router data, or pay verified campus bills the moment your pot hits 100%.",
+    "Pool IBEDC prepaid electricity, shared MiFi data, and hostel rent with roommates on OAU campus. Powered by Novac Payment API and real-time Convex sync.",
 };
 
 export default function RootLayout({
@@ -35,23 +34,12 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} ${instrumentSerif.variable}`}
     >
-      <body className="min-h-full flex flex-col bg-[#F7F6F3] text-[#2F3437]">
+      <body className="min-h-screen bg-[#F7F6F3] text-[#111111] antialiased">
         <ConvexClientProvider>
           <Navbar />
-          <main className="flex-1">{children}</main>
-          <footer className="mt-24 border-t border-[#EAEAEA] bg-[#FFFFFF]">
-            <div className="mx-auto flex max-w-5xl flex-col gap-2 px-5 py-8 text-xs text-[#787774] sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <span className="font-serif text-lg text-[#111111]">rumi.</span>
-                <span>Built for GDG on Campus OAU Builders Jam 2026</span>
-              </div>
-              <div className="font-mono text-[11px]">
-                Powered by Novac Payment API + Convex Real-Time Sync
-              </div>
-            </div>
-          </footer>
+          <main>{children}</main>
         </ConvexClientProvider>
       </body>
     </html>
