@@ -2,41 +2,41 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
-import { splitFirstAndLastName } from "@/lib/format";
 import {
   NovacApiError,
   generateNovacReference,
   isNovacConfigured,
   novac,
 } from "@/lib/novac";
+import { splitFirstAndLastName } from "@/lib/format";
 
 export async function POST(
-  request: NextRequest,
+  req: NextRequest,
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
     const { slug } = await context.params;
-    const body = (await request.json()) as {
+    const body = (await req.json()) as {
       contributionId?: string;
     };
 
     if (!body.contributionId) {
       return NextResponse.json(
-        { error: "contributionId is required." },
+        { error: "Missing contributionId" },
         { status: 400 },
       );
     }
 
     const record = await fetchQuery(api.pots.getBySlug, { slug });
     if (!record) {
-      return NextResponse.json({ error: "Pot not found." }, { status: 404 });
+      return NextResponse.json({ error: "Pot not found" }, { status: 404 });
     }
 
     const { pot, contributions } = record;
     if (pot.status !== "collecting") {
       return NextResponse.json(
-        { error: `This pot is currently ${pot.status} and not accepting payments.` },
-        { status: 409 },
+        { error: `Pot is currently ${pot.status} and cannot accept payments.` },
+        { status: 400 },
       );
     }
 
@@ -45,14 +45,15 @@ export async function POST(
     );
     if (!contribution) {
       return NextResponse.json(
-        { error: "Contributor record not found in this pot." },
+        { error: "Roommate contribution not found" },
         { status: 404 },
       );
     }
+
     if (contribution.status === "paid") {
       return NextResponse.json(
-        { error: "This roommate has already paid their share." },
-        { status: 409 },
+        { error: "This share has already been paid." },
+        { status: 400 },
       );
     }
 
@@ -61,8 +62,8 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Novac API keys are not configured yet. Add NOVAC_PUBLIC_KEY and NOVAC_SECRET_KEY to .env.local and restart the dev server.",
-          missingKeys: true,
+            "Novac Test Keys are not configured yet. Add NOVAC_PUBLIC_KEY and NOVAC_SECRET_KEY to .env.local to launch real Novac Checkout.",
+          needsKeys: true,
         },
         { status: 503 },
       );
@@ -71,27 +72,21 @@ export async function POST(
     const transactionReference = generateNovacReference("RUMI");
     const appOrigin =
       process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
-      request.nextUrl.origin;
+      req.nextUrl.origin;
     const redirectUrl = `${appOrigin}/api/payment/callback`;
     const { firstName, lastName } = splitFirstAndLastName(
       contribution.roommateName,
     );
 
-    // Save pending reference in Convex BEFORE redirecting to Novac
-    await fetchMutation(api.pots.markContributionInitiated, {
-      contributionId: contribution._id,
-      transactionReference,
-    });
-
     const checkout = await novac.initiateCheckout({
       transactionReference,
-      amount: contribution.expectedAmount, // Major NGN units (NOT kobo)
+      amount: contribution.expectedAmount,
       currency: "NGN",
       redirectUrl,
       allowedPaymentOptions: "CARD,PWBT,USSD,OPAY,PALMPAY",
       metaData: {
-        potId: pot._id,
         potSlug: pot.slug,
+        potId: pot._id,
         contributionId: contribution._id,
         roommateName: contribution.roommateName,
       },
@@ -99,13 +94,26 @@ export async function POST(
         email: contribution.roommateEmail,
         firstName,
         lastName,
-        phoneNumber: contribution.roommatePhone ?? "",
+        phoneNumber: contribution.roommatePhone || "+2348000000000",
       },
       checkoutCustomizationData: {
         logoUrl: "",
-        paymentDescription: `${pot.title} — ${contribution.roommateName}'s share`,
-        checkoutModalTitle: "Rumi",
+        paymentDescription: `${pot.title} (${contribution.roommateName})`,
+        checkoutModalTitle: "Rumi — Roommate Share",
       },
+    });
+
+    if (!checkout.status || !checkout.data?.paymentRedirectUrl) {
+      throw new NovacApiError(
+        checkout.message || "Novac did not return a checkout URL",
+        502,
+        checkout,
+      );
+    }
+
+    await fetchMutation(api.pots.markContributionInitiated, {
+      contributionId: contribution._id,
+      transactionReference: checkout.data.transactionReference,
     });
 
     await fetchMutation(api.audit.logEvent, {
@@ -114,28 +122,23 @@ export async function POST(
       eventType: "checkout_initiated",
       endpoint: "POST /api/v1/initiate",
       reference: checkout.data.transactionReference,
-      status: "success",
-      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} checkout for ${contribution.roommateName}`,
+      status: "pending",
+      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} Novac checkout for ${contribution.roommateName}`,
       payloadPreview: JSON.stringify({
-        transactionReference: checkout.data.transactionReference,
         amount: checkout.data.amount,
         options: checkout.data.collectionPaymentOptions,
+        redirectUrl,
       }),
     });
 
     return NextResponse.json({
       transactionReference: checkout.data.transactionReference,
       paymentRedirectUrl: checkout.data.paymentRedirectUrl,
-      amount: checkout.data.amount,
     });
   } catch (err) {
+    const status = err instanceof NovacApiError ? err.httpStatus : 500;
     const message =
-      err instanceof NovacApiError
-        ? `${err.message} (Novac HTTP ${err.httpStatus})`
-        : err instanceof Error
-          ? err.message
-          : "Failed to initiate Novac checkout";
-
-    return NextResponse.json({ error: message }, { status: 500 });
+      err instanceof Error ? err.message : "Failed to initiate Novac checkout";
+    return NextResponse.json({ error: message }, { status });
   }
 }

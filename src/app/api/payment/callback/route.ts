@@ -1,18 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
-import { api } from "../../../../convex/_generated/api";
+import { api } from "../../../../../convex/_generated/api";
+import { novac } from "@/lib/novac";
 import { executePotFulfillment } from "@/lib/fulfillment";
-import { NovacApiError, novac } from "@/lib/novac";
 
-export async function GET(request: NextRequest) {
+/**
+ * Novac Checkout Redirect Callback.
+ * Security rule: NEVER trust client query `status`. Always verify server-side
+ * via GET /api/v1/checkout/{reference}/verify with NOVAC_SECRET_KEY.
+ */
+export async function GET(req: NextRequest) {
   const reference =
-    request.nextUrl.searchParams.get("reference") ||
-    request.nextUrl.searchParams.get("transactionReference") ||
+    req.nextUrl.searchParams.get("reference") ||
+    req.nextUrl.searchParams.get("transactionReference") ||
     "";
 
   const appOrigin =
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
-    request.nextUrl.origin;
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") || req.nextUrl.origin;
 
   if (!reference) {
     return NextResponse.redirect(`${appOrigin}/?payment=missing_reference`);
@@ -23,25 +27,37 @@ export async function GET(request: NextRequest) {
       transactionReference: reference,
     });
 
-    // Always verify server-side with NOVAC_SECRET_KEY — NEVER trust query `?status=`
+    if (!existing) {
+      return NextResponse.redirect(
+        `${appOrigin}/?payment=unknown_reference&ref=${encodeURIComponent(reference)}`,
+      );
+    }
+
+    const { contribution, pot } = existing;
     const verification = await novac.verifyCheckoutTransaction(reference);
     const data = verification.data;
 
-    const potSlug = existing?.pot.slug ?? "";
+    const isValid =
+      verification.status === true &&
+      data?.status === "successful" &&
+      data.transactionReference === reference &&
+      data.currency?.toUpperCase() === "NGN" &&
+      Number(data.amount) >= contribution.expectedAmount;
 
     await fetchMutation(api.audit.logEvent, {
-      potId: existing?.pot._id,
-      potSlug: potSlug || undefined,
+      potId: pot._id,
+      potSlug: pot.slug,
       eventType: "checkout_verified",
       endpoint: `GET /api/v1/checkout/${reference}/verify`,
       reference,
-      status:
-        verification.status && data?.status === "successful"
-          ? "success"
-          : data?.status === "pending" || data?.status === "verification_pending"
-            ? "pending"
-            : "error",
-      summary: `Server verified ref ${reference}: status=${data?.status ?? "unknown"}, amount=NGN ${data?.amount ?? 0}, channel=${data?.channel ?? "n/a"}`,
+      status: isValid
+        ? "success"
+        : data?.status === "pending" || data?.status === "verification_pending"
+          ? "pending"
+          : "error",
+      summary: isValid
+        ? `Server-verified NGN ${Number(data.amount).toLocaleString()} from ${contribution.roommateName} (${data.channel ?? "card"} / ${data.domain})`
+        : `Verification returned status="${data?.status ?? "unknown"}" for ${contribution.roommateName}`,
       payloadPreview: JSON.stringify({
         status: data?.status,
         amount: data?.amount,
@@ -51,17 +67,12 @@ export async function GET(request: NextRequest) {
       }),
     });
 
-    if (
-      verification.status &&
-      data?.status === "successful" &&
-      data.currency === "NGN" &&
-      existing
-    ) {
+    if (isValid) {
       const recorded = await fetchMutation(api.pots.recordVerifiedPayment, {
         transactionReference: reference,
         amount: Number(data.amount),
-        channel: data.channel,
-        domain: data.domain,
+        channel: data.channel || "card",
+        domain: data.domain || "test",
       });
 
       if (recorded.shouldFulfill) {
@@ -69,28 +80,29 @@ export async function GET(request: NextRequest) {
       }
 
       return NextResponse.redirect(
-        `${appOrigin}/pot/${encodeURIComponent(recorded.potSlug)}?payment=verified&ref=${encodeURIComponent(reference)}`,
+        `${appOrigin}/pot/${pot.slug}?payment=verified&ref=${encodeURIComponent(reference)}`,
       );
     }
 
-    const targetPath = potSlug
-      ? `/pot/${encodeURIComponent(potSlug)}?payment=${encodeURIComponent(data?.status || "pending")}&ref=${encodeURIComponent(reference)}`
-      : `/?payment=${encodeURIComponent(data?.status || "pending")}`;
-
-    return NextResponse.redirect(`${appOrigin}${targetPath}`);
+    const stateParam =
+      data?.status === "pending" || data?.status === "verification_pending"
+        ? "pending"
+        : "failed";
+    return NextResponse.redirect(
+      `${appOrigin}/pot/${pot.slug}?payment=${stateParam}&ref=${encodeURIComponent(reference)}`,
+    );
   } catch (err) {
-    const message =
-      err instanceof NovacApiError ? err.message : "Verification error";
+    const msg = err instanceof Error ? err.message : "verification_error";
     await fetchMutation(api.audit.logEvent, {
       eventType: "error",
       endpoint: `GET /api/v1/checkout/${reference}/verify`,
       reference,
       status: "error",
-      summary: `Callback verification failed: ${message}`,
+      summary: `Callback verification error: ${msg}`,
     });
 
     return NextResponse.redirect(
-      `${appOrigin}/?payment=verify_error&ref=${encodeURIComponent(reference)}`,
+      `${appOrigin}/?payment=error&message=${encodeURIComponent(msg)}`,
     );
   }
 }

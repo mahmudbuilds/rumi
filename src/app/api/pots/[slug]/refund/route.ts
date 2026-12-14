@@ -9,51 +9,50 @@ import {
 } from "@/lib/novac";
 
 export async function POST(
-  _request: NextRequest,
+  _req: NextRequest,
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
     const { slug } = await context.params;
     const record = await fetchQuery(api.pots.getBySlug, { slug });
     if (!record) {
-      return NextResponse.json({ error: "Pot not found." }, { status: 404 });
+      return NextResponse.json({ error: "Pot not found" }, { status: 404 });
     }
 
     const { pot } = record;
     if (pot.status === "fulfilled") {
       return NextResponse.json(
-        { error: "Fulfilled pots cannot be refunded." },
-        { status: 409 },
+        { error: "Cannot refund a pot that has already been fulfilled." },
+        { status: 400 },
       );
     }
 
-    const paidContributions = await fetchMutation(api.pots.markPotRefunding, {
+    const paidContribs = await fetchMutation(api.pots.markPotRefunding, {
       potId: pot._id,
     });
 
     const { configured, mode } = isNovacConfigured();
-    const refundedItems: Array<{
+    const refunded: Array<{
       roommateName: string;
       refundReference: string;
-      status: string;
+      mode: string;
     }> = [];
 
-    for (const contrib of paidContributions) {
-      const txRef = contrib.transactionReference;
-      if (!txRef) continue;
+    for (const contrib of paidContribs) {
+      if (!contrib.transactionReference) continue;
 
-      let refundRef = generateNovacReference("RFND");
-      let statusLabel = "refunded";
+      let refundRef = generateNovacReference("RFD");
+      let refundMode = "sandbox_fallback";
 
-      if (configured && !txRef.startsWith("RUMI-DEMO-")) {
+      if (configured && !contrib.transactionReference.startsWith("RUMI-DEMO-")) {
         try {
           const res = await novac.fullRefund(
-            txRef,
-            `Rumi pot "${pot.title}" cancelled before target was reached`,
-            `Auto-refund for pot ${pot.slug}`,
+            contrib.transactionReference,
+            `Pot cancelled: ${pot.title}`,
+            `Rumi automated roommate refund for ${contrib.roommateName}`,
           );
           refundRef = res.data?.refundReference || refundRef;
-          statusLabel = res.data?.status || "pending";
+          refundMode = "live_novac";
 
           await fetchMutation(api.audit.logEvent, {
             potId: pot._id,
@@ -62,25 +61,30 @@ export async function POST(
             endpoint: "POST /api/v1/refund",
             reference: refundRef,
             status: "success",
-            summary: `Refunded NGN ${contrib.paidAmount.toLocaleString()} to ${contrib.roommateName} (tx: ${txRef})`,
-            payloadPreview: JSON.stringify(res).slice(0, 400),
+            summary: `Initiated Novac full refund of NGN ${contrib.paidAmount.toLocaleString()} for ${contrib.roommateName}`,
+            payloadPreview: JSON.stringify(res).slice(0, 350),
           });
         } catch (err) {
           const msg =
-            err instanceof NovacApiError ? err.message : "Refund call failed";
+            err instanceof NovacApiError
+              ? `${err.message} (HTTP ${err.httpStatus})`
+              : err instanceof Error
+                ? err.message
+                : "Refund failed";
+
           await fetchMutation(api.audit.logEvent, {
             potId: pot._id,
             potSlug: pot.slug,
             eventType: "refund_initiated",
             endpoint: "POST /api/v1/refund",
-            reference: txRef,
+            reference: contrib.transactionReference,
             status: mode === "live" ? "error" : "pending",
-            summary: `Novac Refund API returned: ${msg}`,
+            summary: `Novac Refund API response for ${contrib.roommateName}: ${msg}`,
           });
+
           if (mode === "live") {
-            throw err;
+            return NextResponse.json({ error: msg }, { status: 502 });
           }
-          statusLabel = "sandbox_refunded";
         }
       } else {
         await fetchMutation(api.audit.logEvent, {
@@ -99,23 +103,23 @@ export async function POST(
         refundReference: refundRef,
       });
 
-      refundedItems.push({
+      refunded.push({
         roommateName: contrib.roommateName,
         refundReference: refundRef,
-        status: statusLabel,
+        mode: refundMode,
       });
     }
 
     await fetchMutation(api.pots.finalizePotRefunded, { potId: pot._id });
 
     return NextResponse.json({
-      refunded: true,
-      count: refundedItems.length,
-      refundedItems,
+      status: "refunded",
+      refundedCount: refunded.length,
+      refunded,
     });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Refund failed" },
+      { error: err instanceof Error ? err.message : "Refund workflow failed" },
       { status: 500 },
     );
   }

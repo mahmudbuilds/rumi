@@ -1,23 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
-import { splitFirstAndLastName } from "@/lib/format";
 import {
   NovacApiError,
   generateNovacReference,
   isNovacConfigured,
   novac,
 } from "@/lib/novac";
+import { splitFirstAndLastName } from "@/lib/format";
 
 export async function POST(
-  _request: NextRequest,
+  _req: NextRequest,
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
     const { slug } = await context.params;
     const record = await fetchQuery(api.pots.getBySlug, { slug });
     if (!record) {
-      return NextResponse.json({ error: "Pot not found." }, { status: 404 });
+      return NextResponse.json({ error: "Pot not found" }, { status: 404 });
     }
 
     const { pot } = record;
@@ -30,42 +30,49 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "Add NOVAC_PUBLIC_KEY and NOVAC_SECRET_KEY to .env.local to generate a dedicated Novac Virtual Account.",
+            "Add NOVAC_PUBLIC_KEY and NOVAC_SECRET_KEY to .env.local to provision a dedicated Novac Virtual Account.",
         },
         { status: 503 },
       );
     }
 
     const banksRes = await novac.getVirtualAccountBanks("NGN");
-    const bank = banksRes.data?.[0];
-    if (!bank) {
+    const firstBank = banksRes.data?.[0];
+    if (!firstBank?.bankCode) {
       return NextResponse.json(
-        { error: "No NGN Virtual Account banks returned by Novac." },
+        { error: "No NGN Virtual Account bank available on this Novac account." },
         { status: 502 },
       );
     }
 
     const { firstName, lastName } = splitFirstAndLastName(pot.creatorName);
-    const ref = generateNovacReference("RUMIVA");
+    const reference = generateNovacReference("VA");
 
     const vaRes = await novac.createVirtualAccount({
-      reference: ref,
+      reference,
       amount: 0,
       accountType: "reserved",
-      accountName: `Rumi - ${pot.title}`.slice(0, 48),
-      bankCode: bank.bankCode,
+      accountName: `Rumi ${pot.title}`.slice(0, 40),
+      bankCode: firstBank.bankCode,
       firstName,
       lastName,
       customerEmail: pot.creatorEmail,
-      expiryInMinutes: 60,
     });
 
+    if (!vaRes.status || !vaRes.data?.accountNumber) {
+      throw new NovacApiError(
+        vaRes.message || "Virtual account creation failed",
+        502,
+        vaRes,
+      );
+    }
+
     const virtualAccount = {
-      reference: vaRes.data.reference || ref,
+      reference: vaRes.data.reference || reference,
       accountNumber: vaRes.data.accountNumber,
       accountName: vaRes.data.accountName,
-      bankCode: vaRes.data.bankCode || bank.bankCode,
-      bankName: vaRes.data.bankName || bank.bankName,
+      bankCode: vaRes.data.bankCode || firstBank.bankCode,
+      bankName: vaRes.data.bankName || firstBank.bankName,
       accountType: vaRes.data.accountType || "reserved",
     };
 
@@ -81,18 +88,17 @@ export async function POST(
       endpoint: "POST /api/v1/virtual-account",
       reference: virtualAccount.reference,
       status: "success",
-      summary: `Generated dedicated ${virtualAccount.bankName} account ${virtualAccount.accountNumber}`,
+      summary: `Provisioned dedicated ${virtualAccount.bankName} account ${virtualAccount.accountNumber}`,
       payloadPreview: JSON.stringify(virtualAccount),
     });
 
     return NextResponse.json({ virtualAccount });
   } catch (err) {
+    const status = err instanceof NovacApiError ? err.httpStatus : 500;
     const message =
-      err instanceof NovacApiError
-        ? `${err.message} (HTTP ${err.httpStatus})`
-        : err instanceof Error
-          ? err.message
-          : "Virtual account creation failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+      err instanceof Error
+        ? err.message
+        : "Failed to provision virtual account";
+    return NextResponse.json({ error: message }, { status });
   }
 }
