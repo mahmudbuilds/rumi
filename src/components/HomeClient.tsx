@@ -668,7 +668,7 @@ export function HomeClient() {
 
       {/* 6. Closing CTA & Sleek Dark Footer */}
       <footer className="bg-[#191C1F] text-white">
-        <div className="mx-auto max-w-[1160px] px-5 pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-16 sm:px-8 md:py-24">
+        <div className="mx-auto max-w-[1160px] px-5 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-16 sm:px-8 sm:py-24">
           <div className="flex flex-col items-start justify-between gap-7 border-b border-white/10 pb-12 sm:gap-8 sm:pb-16 md:flex-row md:items-end">
             <div className="max-w-xl">
               <h2 className="font-display text-[32px] font-bold leading-[1.06] tracking-[-0.035em] text-white sm:text-5xl">

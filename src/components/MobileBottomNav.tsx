@@ -10,15 +10,15 @@ import {
   UserCircle,
 } from "@phosphor-icons/react";
 
-const AUTH_ROUTES = ["/sign-in", "/sign-up", "/sso-callback"];
+const HIDDEN_ROUTES = ["/sign-in", "/sign-up", "/sso-callback"];
 
 const DOCK_ITEMS = [
   {
-    id: "home",
+    id: "dashboard",
     label: "Home",
-    href: "/",
+    href: "/dashboard",
     icon: House,
-    isActive: (pathname: string) => pathname === "/",
+    isActive: (pathname: string) => pathname.startsWith("/dashboard"),
   },
   {
     id: "pots",
@@ -40,7 +40,11 @@ const DOCK_ITEMS = [
 export function MobileBottomNav() {
   const pathname = usePathname();
 
-  if (AUTH_ROUTES.some((route) => pathname.startsWith(route))) {
+  // Keep the landing page ("/") and auth screens completely free of the app dock
+  if (
+    pathname === "/" ||
+    HIDDEN_ROUTES.some((route) => pathname.startsWith(route))
+  ) {
     return null;
   }
 
@@ -52,7 +56,7 @@ export function MobileBottomNav() {
         {/* Main Floating Liquid-Glass Pill Dock */}
         <LayoutGroup id="rumi-mobile-bottom-nav">
           <nav
-            aria-label="Primary mobile navigation"
+            aria-label="App mobile navigation"
             className="grid flex-1 grid-cols-3 items-center rounded-full border border-white/22 p-1.5 backdrop-blur-2xl backdrop-saturate-[180%]"
             style={{
               background:

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth, useUser } from "@clerk/nextjs";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
@@ -64,15 +64,32 @@ function computeEqualShares(total: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => base + (i < remainder ? 1 : 0));
 }
 
+function parseInitialCategory(raw: string | null): PotCategory {
+  if (raw === "data" || raw === "payout" || raw === "electricity") {
+    return raw;
+  }
+  return "electricity";
+}
+
 export function CreatePotForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialCategory = parseInitialCategory(searchParams.get("category"));
   const { isSignedIn } = useAuth();
   const { user } = useUser();
 
-  const [category, setCategory] = useState<PotCategory>("electricity");
-  const [title, setTitle] = useState("Mayfair Flat 2A — Prepaid Light");
+  const [category, setCategory] = useState<PotCategory>(initialCategory);
+  const [title, setTitle] = useState(
+    initialCategory === "data"
+      ? "Moremi Hall — Shared MiFi Data"
+      : initialCategory === "payout"
+        ? "Asherifa Flat — Gas & Water Contribution"
+        : "Mayfair Flat 2A — Prepaid Light",
+  );
   const [hostelOrArea, setHostelOrArea] = useState("Mayfair, Ile-Ife");
-  const [targetAmount, setTargetAmount] = useState(12000);
+  const [targetAmount, setTargetAmount] = useState(
+    initialCategory === "data" ? 10000 : initialCategory === "payout" ? 18000 : 12000,
+  );
   const [splitMode, setSplitMode] = useState<"equal" | "custom">("equal");
 
   const [elecProviders, setElecProviders] = useState<BillProvider[]>([]);

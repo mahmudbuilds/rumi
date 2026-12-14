@@ -4,14 +4,20 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Show, UserButton } from "@clerk/nextjs";
-import { Plus } from "@phosphor-icons/react";
+import { ArrowRight, Plus } from "@phosphor-icons/react";
 
 const AUTH_ROUTES = ["/sign-in", "/sign-up", "/sso-callback"];
 
-const NAV_LINKS = [
-  { href: "/pots", label: "Pots" },
+const LANDING_NAV_LINKS = [
   { href: "/#pot-modes", label: "Features" },
+  { href: "/#pots", label: "Active Pots" },
   { href: "/#security", label: "Security" },
+];
+
+const APP_NAV_LINKS = [
+  { href: "/dashboard", label: "Dashboard" },
+  { href: "/pots", label: "Pots" },
+  { href: "/account", label: "Account" },
 ];
 
 export function Navbar() {
@@ -38,6 +44,8 @@ export function Navbar() {
     return null;
   }
 
+  const navLinks = isHomePage ? LANDING_NAV_LINKS : APP_NAV_LINKS;
+
   return (
     <header
       className={`fixed inset-x-0 top-0 z-40 pt-[env(safe-area-inset-top)] transition-[background-color,color,border-color] duration-300 ease-[var(--rumi-ease)] ${
@@ -49,7 +57,7 @@ export function Navbar() {
       <div className="mx-auto flex h-16 max-w-[1200px] items-center justify-between px-4 sm:h-[72px] sm:px-8">
         <div className="flex items-center gap-9">
           <Link
-            href="/"
+            href={isHomePage ? "/" : "/dashboard"}
             className="font-display text-[24px] font-bold leading-none tracking-[-0.045em] sm:text-[26px]"
           >
             rumi
@@ -60,19 +68,22 @@ export function Navbar() {
               isTransparentHeroNav ? "text-white/90" : "text-[#4D535B]"
             }`}
           >
-            {NAV_LINKS.map((item) => {
+            {navLinks.map((item) => {
               const active =
-                item.href === "/pots" &&
-                (pathname === "/pots" || pathname.startsWith("/pot/"));
+                !isHomePage &&
+                ((item.href === "/dashboard" &&
+                  pathname.startsWith("/dashboard")) ||
+                  (item.href === "/pots" &&
+                    (pathname === "/pots" || pathname.startsWith("/pot/"))) ||
+                  (item.href === "/account" &&
+                    pathname.startsWith("/account")));
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   className={`transition-colors duration-200 ${
                     active
-                      ? isTransparentHeroNav
-                        ? "font-semibold text-white"
-                        : "font-semibold text-[#191C1F]"
+                      ? "font-semibold text-[#191C1F]"
                       : isTransparentHeroNav
                         ? "hover:text-white"
                         : "hover:text-[#191C1F]"
@@ -108,25 +119,25 @@ export function Navbar() {
           </Show>
 
           <Show when="signed-in">
-            <Link
-              href="/account"
-              className={`hidden rounded-full px-3.5 py-2 text-sm font-semibold transition-colors md:inline-flex ${
-                isTransparentHeroNav
-                  ? "text-white/90 hover:bg-white/15 hover:text-white"
-                  : "text-[#4D535B] hover:bg-black/5 hover:text-[#191C1F]"
-              }`}
-            >
-              Account
-            </Link>
-            <Link
-              href="/create"
-              className={`min-h-[40px] px-3.5 py-2 text-[13px] sm:min-h-[44px] sm:px-5 sm:py-2.5 sm:text-sm ${
-                isTransparentHeroNav ? "rumi-pill-light" : "rumi-pill-dark"
-              }`}
-            >
-              <Plus size={14} weight="bold" />
-              <span>Start a Pot</span>
-            </Link>
+            {isHomePage ? (
+              <Link
+                href="/dashboard"
+                className={`min-h-[40px] px-4 py-2 text-[13px] sm:min-h-[44px] sm:px-5 sm:py-2.5 sm:text-sm ${
+                  isTransparentHeroNav ? "rumi-pill-light" : "rumi-pill-dark"
+                }`}
+              >
+                <span>Dashboard</span>
+                <ArrowRight size={14} weight="bold" />
+              </Link>
+            ) : (
+              <Link
+                href="/create"
+                className="rumi-pill-dark min-h-[40px] px-3.5 py-2 text-[13px] sm:min-h-[44px] sm:px-5 sm:py-2.5 sm:text-sm"
+              >
+                <Plus size={14} weight="bold" />
+                <span>Start a Pot</span>
+              </Link>
+            )}
             <UserButton
               appearance={{
                 elements: {

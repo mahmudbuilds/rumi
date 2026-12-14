@@ -19,9 +19,9 @@ import { AuthShell } from "./AuthShell";
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 function getSafeRedirectUrl(raw: string | null): string {
-  if (!raw) return "/";
+  if (!raw) return "/dashboard";
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/";
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/dashboard";
   return trimmed;
 }
 
@@ -150,12 +150,12 @@ export function CustomSignUp() {
             Your rumi account is active and ready to split bills.
           </p>
           <div className="flex flex-wrap gap-3 pt-2">
-            <Link href="/create" className="rumi-pill-dark px-6 py-3 text-sm">
-              <span>Start a Pot</span>
+            <Link href="/dashboard" className="rumi-pill-dark px-6 py-3 text-sm">
+              <span>Open Dashboard</span>
               <ArrowRight size={15} weight="bold" />
             </Link>
-            <Link href="/" className="rumi-pill-outline px-6 py-3 text-sm">
-              <span>View Live Pots</span>
+            <Link href="/create" className="rumi-pill-outline px-6 py-3 text-sm">
+              <span>Start a Pot</span>
             </Link>
           </div>
         </div>
@@ -433,7 +433,7 @@ export function CustomSignUp() {
               Already have an account?{" "}
               <Link
                 href={
-                  redirectTarget !== "/"
+                  redirectTarget !== "/dashboard"
                     ? `/sign-in?redirect_url=${encodeURIComponent(redirectTarget)}`
                     : "/sign-in"
                 }

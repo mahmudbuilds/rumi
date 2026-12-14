@@ -22,9 +22,9 @@ const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 type SignInView = "credentials" | "email-code" | "mfa" | "forgot-request" | "forgot-reset";
 
 function getSafeRedirectUrl(raw: string | null): string {
-  if (!raw) return "/";
+  if (!raw) return "/dashboard";
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/";
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/dashboard";
   return trimmed;
 }
 
@@ -229,8 +229,8 @@ export function CustomSignIn() {
             Head straight to your roommate pots or start a new shared bill.
           </p>
           <div className="flex flex-wrap gap-3 pt-2">
-            <Link href="/" className="rumi-pill-dark px-6 py-3 text-sm">
-              <span>Go to Home</span>
+            <Link href="/dashboard" className="rumi-pill-dark px-6 py-3 text-sm">
+              <span>Open Dashboard</span>
               <ArrowRight size={15} weight="bold" />
             </Link>
             <Link href="/create" className="rumi-pill-outline px-6 py-3 text-sm">
@@ -384,7 +384,7 @@ export function CustomSignIn() {
               New to rumi?{" "}
               <Link
                 href={
-                  redirectTarget !== "/"
+                  redirectTarget !== "/dashboard"
                     ? `/sign-up?redirect_url=${encodeURIComponent(redirectTarget)}`
                     : "/sign-up"
                 }

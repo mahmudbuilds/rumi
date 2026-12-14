@@ -268,11 +268,11 @@ export function RevolutHero() {
           </div>
 
           {/* Bottom Card Stage: Responsive 1-to-3 Roommate Card Transformation */}
-          <div className="pointer-events-none relative flex flex-1 items-end justify-center pb-[calc(env(safe-area-inset-bottom)+88px)] sm:absolute sm:inset-x-0 sm:bottom-0 sm:z-10 sm:pb-6 lg:pb-8">
+          <div className="pointer-events-none relative flex flex-1 items-end justify-center pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:absolute sm:inset-x-0 sm:bottom-0 sm:z-10 sm:pb-6 lg:pb-8">
             <div className="relative flex items-end justify-center gap-2.5 sm:gap-5 lg:gap-7">
               {/* LEFT FLANKING CARD (Visible on mobile as a crisp edge-peek & full on tablet/desktop) */}
               <motion.div
-                className="relative h-[min(28dvh,228px)] w-[min(45vw,176px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
+                className="relative h-[min(32dvh,260px)] w-[min(45vw,178px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
                 style={{
                   opacity: leftCardOpacity,
                   x: leftCardX,
@@ -333,7 +333,7 @@ export function RevolutHero() {
 
               {/* CENTER HERO CARD */}
               <motion.div
-                className="relative z-10 h-[min(32dvh,256px)] w-[min(64vw,244px)] shrink-0 will-change-transform sm:h-[min(45dvh,368px)] sm:w-auto sm:aspect-[720/1016] lg:h-[min(47dvh,396px)]"
+                className="relative z-10 h-[min(36dvh,292px)] w-[min(64vw,246px)] shrink-0 will-change-transform sm:h-[min(45dvh,368px)] sm:w-auto sm:aspect-[720/1016] lg:h-[min(47dvh,396px)]"
                 style={{
                   transformOrigin: "50% 100%",
                   scale: centerCardScale,
@@ -431,7 +431,7 @@ export function RevolutHero() {
 
               {/* RIGHT FLANKING CARD */}
               <motion.div
-                className="relative h-[min(28dvh,228px)] w-[min(45vw,176px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
+                className="relative h-[min(32dvh,260px)] w-[min(45vw,178px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
                 style={{
                   opacity: rightCardOpacity,
                   x: rightCardX,

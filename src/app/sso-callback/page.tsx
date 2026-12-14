@@ -9,8 +9,8 @@ function SsoCallbackHandler() {
       </div>
       <p className="text-sm text-[#656B72]">Completing your sign-in...</p>
       <AuthenticateWithRedirectCallback
-        signInForceRedirectUrl="/"
-        signUpForceRedirectUrl="/"
+        signInFallbackRedirectUrl="/dashboard"
+        signUpFallbackRedirectUrl="/dashboard"
       />
     </div>
   );
