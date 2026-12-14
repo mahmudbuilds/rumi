@@ -38,7 +38,7 @@ export function Navbar() {
               rumi<span className="text-[#787774]">.</span>
             </Link>
             <nav className="hidden items-center gap-5 text-xs font-medium text-[#787774] sm:flex">
-              <Link href="/#pots" className="transition hover:text-[#111111]">
+              <Link href="/#live-pots" className="transition hover:text-[#111111]">
                 Active Pots
               </Link>
               <Link href="/#how-it-works" className="transition hover:text-[#111111]">
