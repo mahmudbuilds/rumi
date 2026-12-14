@@ -8,12 +8,27 @@ import {
   novac,
 } from "@/lib/novac";
 import { splitFirstAndLastName } from "@/lib/format";
+import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 export async function POST(
   _req: NextRequest,
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const authResult = await requireAuthenticatedUser(
+      "Create or sign in to a rumi account before provisioning a pot transfer account.",
+    );
+    if (!authResult.ok) {
+      return authResult.response;
+    }
+
+    if (!isServerConvexConfigured()) {
+      return NextResponse.json(
+        { error: "Database is not configured for this deployment." },
+        { status: 503 },
+      );
+    }
+
     const { slug } = await context.params;
     const record = await fetchQuery(api.pots.getBySlug, { slug });
     if (!record) {

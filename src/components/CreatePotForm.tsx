@@ -3,19 +3,23 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { useUser } from "@clerk/nextjs";
+import { useAuth, useUser } from "@clerk/nextjs";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
   ArrowLeft,
   ArrowRight,
   Bank,
   CheckCircle,
   Lightning,
+  LockKey,
   Plus,
   Trash,
   WarningCircle,
   WifiHigh,
 } from "@phosphor-icons/react";
 import { formatNgn } from "@/lib/format";
+
+const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 type PotCategory = "electricity" | "data" | "payout";
 
@@ -62,6 +66,7 @@ function computeEqualShares(total: number, count: number): number[] {
 
 export function CreatePotForm() {
   const router = useRouter();
+  const { isSignedIn } = useAuth();
   const { user } = useUser();
 
   const [category, setCategory] = useState<PotCategory>("electricity");
@@ -103,56 +108,51 @@ export function CreatePotForm() {
   const [roommates, setRoommates] = useState<RoommateRow[]>([
     {
       id: "r1",
-      name: "Tunde Adeyemi",
-      email: "tunde.adeyemi@student.oauife.edu.ng",
-      phone: "08031234567",
+      name: "",
+      email: "",
+      phone: "",
       customAmount: 4000,
     },
     {
       id: "r2",
-      name: "Chidinma Okafor",
-      email: "chidinma.okafor@student.oauife.edu.ng",
-      phone: "08142345678",
+      name: "",
+      email: "",
+      phone: "",
       customAmount: 4000,
     },
     {
       id: "r3",
-      name: "Seyi Ogunleye",
-      email: "seyi.ogunleye@student.oauife.edu.ng",
-      phone: "09053456789",
+      name: "",
+      email: "",
+      phone: "",
       customAmount: 4000,
     },
   ]);
+  const [organizerEdited, setOrganizerEdited] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Prefill organizer slot with signed-in Clerk user when available
-  useEffect(() => {
-    if (!user) return;
-    const fullName =
-      [user.firstName, user.lastName].filter(Boolean).join(" ") ||
-      user.username ||
-      "";
-    const primaryEmail = user.primaryEmailAddress?.emailAddress || "";
-    if (!fullName && !primaryEmail) return;
+  const clerkFullName =
+    [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
+    user?.username ||
+    "";
+  const clerkPrimaryEmail = user?.primaryEmailAddress?.emailAddress || "";
 
-    setRoommates((prev) => {
-      if (prev.length === 0) return prev;
-      const first = prev[0];
-      if (first.id !== "r1" || first.email !== "tunde.adeyemi@student.oauife.edu.ng") {
-        return prev;
-      }
-      return [
-        {
-          ...first,
-          name: fullName || first.name,
-          email: primaryEmail || first.email,
-        },
-        ...prev.slice(1),
-      ];
-    });
-  }, [user]);
+  const displayRoommates = useMemo(() => {
+    if (organizerEdited || (!clerkFullName && !clerkPrimaryEmail)) {
+      return roommates;
+    }
+    return roommates.map((row, idx) =>
+      idx === 0 && row.id === "r1"
+        ? {
+            ...row,
+            name: row.name || clerkFullName,
+            email: row.email || clerkPrimaryEmail,
+          }
+        : row,
+    );
+  }, [roommates, organizerEdited, clerkFullName, clerkPrimaryEmail]);
 
   useEffect(() => {
     let active = true;
@@ -322,8 +322,22 @@ export function CreatePotForm() {
     field: keyof RoommateRow,
     value: string | number,
   ) => {
+    if (id === "r1" && (field === "name" || field === "email")) {
+      setOrganizerEdited(true);
+    }
     setRoommates((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)),
+      prev.map((r) => {
+        if (r.id !== id) return r;
+        const base =
+          id === "r1" && !organizerEdited
+            ? {
+                ...r,
+                name: r.name || clerkFullName,
+                email: r.email || clerkPrimaryEmail,
+              }
+            : r;
+        return { ...base, [field]: value };
+      }),
     );
   };
 
@@ -338,7 +352,7 @@ export function CreatePotForm() {
       return;
     }
 
-    if (roommates.some((r) => !r.name.trim() || !r.email.trim())) {
+    if (displayRoommates.some((r) => !r.name.trim() || !r.email.trim())) {
       setError("Every roommate needs a name and email to pay their share.");
       return;
     }
@@ -353,7 +367,7 @@ export function CreatePotForm() {
       return;
     }
 
-    const creator = roommates[0];
+    const creator = displayRoommates[0];
     const elecProvider = elecProviders.find((p) => p.code === elecServiceId);
     const dataProvider = dataProviders.find((p) => p.code === dataServiceId);
     const dataPlan = dataPlans.find((p) => p.productId === selectedProductId);
@@ -399,7 +413,7 @@ export function CreatePotForm() {
               narration: payoutNarration,
             }
           : undefined,
-      roommates: roommates.map((r, idx) => ({
+      roommates: displayRoommates.map((r, idx) => ({
         name: r.name,
         email: r.email,
         phone: r.phone || undefined,
@@ -429,18 +443,18 @@ export function CreatePotForm() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#F5F6F8] pb-28 pt-28">
-      <div className="mx-auto max-w-3xl px-5 sm:px-6">
+    <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-28 sm:pt-28">
+      <div className="mx-auto max-w-3xl px-4 sm:px-6">
         <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#191C1F] transition hover:border-black/30"
+          href="/pots"
+          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#191C1F] transition-[border-color,transform] duration-150 active:scale-[0.97] [@media(hover:hover)]:hover:border-black/30"
         >
           <ArrowLeft size={14} weight="bold" />
           <span>Back to pots</span>
         </Link>
 
-        <div className="mt-6">
-          <h1 className="font-display text-4xl font-bold tracking-[-0.035em] text-[#191C1F] sm:text-5xl">
+        <div className="mt-5 sm:mt-6">
+          <h1 className="font-display text-[32px] font-bold leading-[1.06] tracking-[-0.035em] text-[#191C1F] sm:text-5xl">
             Start a roommate pot
           </h1>
           <p className="mt-2.5 max-w-xl text-sm text-[#525860] sm:text-base">
@@ -449,14 +463,43 @@ export function CreatePotForm() {
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-8 space-y-6">
+        {!isSignedIn ? (
+          <div className="rumi-surface mt-7 p-6 text-center sm:p-10">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#191C1F] text-white shadow-md">
+              <LockKey size={26} weight="fill" />
+            </div>
+            <h2 className="font-display mt-5 text-2xl font-bold tracking-[-0.03em] text-[#191C1F]">
+              Create a rumi account to start a pot
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-sm text-[#525860]">
+              Every pot organizer and contributor needs a verified rumi account
+              so meter tokens, bank payouts, and instant refunds stay protected.
+            </p>
+            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+              <Link
+                href="/sign-up?redirect_url=/create"
+                className="rumi-pill-dark w-full px-7 py-3 text-sm sm:w-auto"
+              >
+                <span>Create free account</span>
+                <ArrowRight size={15} weight="bold" />
+              </Link>
+              <Link
+                href="/sign-in?redirect_url=/create"
+                className="rumi-pill-outline w-full px-7 py-3 text-sm sm:w-auto"
+              >
+                <span>Log in</span>
+              </Link>
+            </div>
+          </div>
+        ) : (
+        <form onSubmit={handleSubmit} className="mt-6 space-y-5 sm:mt-8 sm:space-y-6">
           {/* Step 1: Category Selector */}
-          <div className="rumi-surface p-6 sm:p-8">
+          <div className="rumi-surface p-5 sm:p-8">
             <h2 className="font-display text-base font-bold text-[#191C1F]">
               1. What are you splitting?
             </h2>
 
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="mt-4 grid gap-2.5 sm:grid-cols-3 sm:gap-3">
               {[
                 {
                   id: "electricity" as const,
@@ -484,10 +527,10 @@ export function CreatePotForm() {
                     key={tab.id}
                     type="button"
                     onClick={() => handleCategorySwitch(tab.id)}
-                    className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition ${
+                    className={`flex min-h-[56px] items-start gap-3 rounded-2xl border p-4 text-left transition-[background-color,border-color,color,transform] duration-200 ease-[var(--rumi-ease)] active:scale-[0.98] ${
                       active
                         ? "border-[#191C1F] bg-[#191C1F] text-white shadow-md"
-                        : "border-black/10 bg-[#F5F6F8] text-[#191C1F] hover:border-black/25"
+                        : "border-black/10 bg-[#F5F6F8] text-[#191C1F] [@media(hover:hover)]:hover:border-black/25"
                     }`}
                   >
                     <Icon
@@ -495,7 +538,7 @@ export function CreatePotForm() {
                       weight={active ? "fill" : "bold"}
                       className="mt-0.5 shrink-0"
                     />
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-display text-sm font-bold">
                         {tab.label}
                       </div>
@@ -512,7 +555,7 @@ export function CreatePotForm() {
               })}
             </div>
 
-            <div className="mt-6 grid gap-4 sm:grid-cols-2">
+            <div className="mt-5 grid gap-4 sm:mt-6 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-[#191C1F]">
                   Pot title
@@ -546,10 +589,10 @@ export function CreatePotForm() {
                   key={area}
                   type="button"
                   onClick={() => setHostelOrArea(area)}
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                  className={`min-h-[34px] rounded-full px-3.5 py-1.5 text-xs font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
                     hostelOrArea === area
                       ? "bg-[#191C1F] text-white"
-                      : "bg-[#F5F6F8] text-[#525860] hover:bg-black/10 hover:text-[#191C1F]"
+                      : "bg-[#F5F6F8] text-[#525860] [@media(hover:hover)]:hover:bg-black/10 [@media(hover:hover)]:hover:text-[#191C1F]"
                   }`}
                 >
                   {area}
@@ -559,7 +602,7 @@ export function CreatePotForm() {
           </div>
 
           {/* Step 2: Bill Destination Details */}
-          <div className="rumi-surface p-6 sm:p-8">
+          <div className="rumi-surface p-5 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-base font-bold text-[#191C1F]">
                 2. Bill &amp; payout details
@@ -573,271 +616,310 @@ export function CreatePotForm() {
               </span>
             </div>
 
-            {category === "electricity" && (
-              <div className="mt-5 space-y-4">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-[#191C1F]">
-                      Electricity provider (Disco)
-                    </label>
-                    <select
-                      value={elecServiceId}
-                      onChange={(e) => {
-                        setElecServiceId(e.target.value);
-                        setMeterVerified(null);
-                      }}
-                      className="rumi-input"
-                    >
-                      {elecProviders.map((p) => (
-                        <option key={p.code} value={p.code}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+            <AnimatePresence mode="wait">
+              {category === "electricity" && (
+                <motion.div
+                  key="category-electricity"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                  className="mt-5 space-y-4"
+                >
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Electricity provider (Disco)
+                      </label>
+                      <select
+                        value={elecServiceId}
+                        onChange={(e) => {
+                          setElecServiceId(e.target.value);
+                          setMeterVerified(null);
+                        }}
+                        className="rumi-input"
+                      >
+                        {elecProviders.map((p) => (
+                          <option key={p.code} value={p.code}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-[#191C1F]">
-                      Meter type
-                    </label>
-                    <select
-                      value={meterType}
-                      onChange={(e) =>
-                        setMeterType(e.target.value as "prepaid" | "postpaid")
-                      }
-                      className="rumi-input"
-                    >
-                      <option value="prepaid">Prepaid (Issues 20-digit token)</option>
-                      <option value="postpaid">Postpaid</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                  <div className="flex-1 space-y-1.5">
-                    <label className="block text-xs font-semibold text-[#191C1F]">
-                      Meter number
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={meterNumber}
-                      onChange={(e) => {
-                        setMeterNumber(e.target.value);
-                        setMeterVerified(null);
-                      }}
-                      placeholder="e.g. 45081927364"
-                      className="rumi-input font-mono"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={validatingMeter}
-                    onClick={handleValidateMeter}
-                    className="rumi-pill-dark px-6 py-3.5 text-xs"
-                  >
-                    {validatingMeter ? "Validating..." : "Validate Meter"}
-                  </button>
-                </div>
-
-                {meterVerified && (
-                  <div className="flex items-start gap-3 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs text-[#0B7A43]">
-                    <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
-                    <div>
-                      <div className="font-semibold">{meterVerified.name}</div>
-                      <div className="mt-0.5 opacity-90">
-                        {meterVerified.address} · Min amount:{" "}
-                        {formatNgn(meterVerified.minimumAmount)}
-                      </div>
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Meter type
+                      </label>
+                      <select
+                        value={meterType}
+                        onChange={(e) =>
+                          setMeterType(e.target.value as "prepaid" | "postpaid")
+                        }
+                        className="rumi-input"
+                      >
+                        <option value="prepaid">Prepaid (Issues 20-digit token)</option>
+                        <option value="postpaid">Postpaid</option>
+                      </select>
                     </div>
                   </div>
-                )}
 
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#191C1F]">
-                    Total electricity purchase amount (NGN)
-                  </label>
-                  <input
-                    type="number"
-                    min={1000}
-                    step={500}
-                    required
-                    value={targetAmount}
-                    onChange={(e) => setTargetAmount(Number(e.target.value))}
-                    className="rumi-input font-mono sm:w-60"
-                  />
-                </div>
-              </div>
-            )}
-
-            {category === "data" && (
-              <div className="mt-5 space-y-4">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-[#191C1F]">
-                      Network provider
-                    </label>
-                    <select
-                      value={dataServiceId}
-                      onChange={(e) => setDataServiceId(e.target.value)}
-                      className="rumi-input"
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                    <div className="flex-1 space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Meter number
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        required
+                        value={meterNumber}
+                        onChange={(e) => {
+                          setMeterNumber(e.target.value);
+                          setMeterVerified(null);
+                        }}
+                        placeholder="e.g. 45081927364"
+                        className="rumi-input font-mono"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={validatingMeter}
+                      onClick={handleValidateMeter}
+                      className="rumi-pill-dark w-full px-6 py-3 text-xs sm:w-auto sm:py-3.5"
                     >
-                      {dataProviders.map((p) => (
-                        <option key={p.code} value={p.code}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
+                      {validatingMeter ? "Validating..." : "Validate Meter"}
+                    </button>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-[#191C1F]">
-                      Router / MiFi SIM phone number
-                    </label>
-                    <input
-                      type="tel"
-                      required
-                      value={routerPhone}
-                      onChange={(e) => setRouterPhone(e.target.value)}
-                      placeholder="08067890123"
-                      className="rumi-input font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-[#191C1F]">
-                    Select data plan (sets pot target automatically)
-                  </label>
-                  <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
-                    {dataPlans.map((plan) => {
-                      const selected = selectedProductId === plan.productId;
-                      return (
-                        <button
-                          key={plan.productId}
-                          type="button"
-                          onClick={() => {
-                            setSelectedProductId(plan.productId);
-                            setTargetAmount(plan.amount);
-                          }}
-                          className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-left text-xs transition ${
-                            selected
-                              ? "border-[#191C1F] bg-[#191C1F] text-white"
-                              : "border-black/10 bg-[#F5F6F8] text-[#191C1F] hover:border-black/25"
-                          }`}
-                        >
-                          <div>
-                            <div className="font-semibold">{plan.databundle}</div>
-                            <div
-                              className={`text-[11px] ${
-                                selected ? "text-white/70" : "text-[#656B72]"
-                              }`}
-                            >
-                              {plan.validity || "Standard"}
-                            </div>
-                          </div>
-                          <span className="font-mono font-semibold">
-                            {formatNgn(plan.amount)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {category === "payout" && (
-              <div className="mt-5 space-y-4">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-semibold text-[#191C1F]">
-                      Recipient bank
-                    </label>
-                    <select
-                      value={bankCode}
-                      onChange={(e) => {
-                        setBankCode(e.target.value);
-                        setBankVerified(null);
-                      }}
-                      className="rumi-input"
+                  {meterVerified && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                      className="flex items-start gap-3 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs text-[#0B7A43]"
                     >
-                      {banks.map((b) => (
-                        <option key={b.bank_code} value={b.bank_code}>
-                          {b.bank_name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                      <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="font-semibold">{meterVerified.name}</div>
+                        <div className="mt-0.5 opacity-90">
+                          {meterVerified.address} · Min amount:{" "}
+                          {formatNgn(meterVerified.minimumAmount)}
+                        </div>
+                      </div>
+                    </motion.div>
+                  )}
 
                   <div className="space-y-1.5">
                     <label className="block text-xs font-semibold text-[#191C1F]">
-                      Total payout amount (NGN)
+                      Total electricity purchase amount (NGN)
                     </label>
                     <input
                       type="number"
-                      min={500}
+                      inputMode="numeric"
+                      min={1000}
                       step={500}
                       required
                       value={targetAmount}
                       onChange={(e) => setTargetAmount(Number(e.target.value))}
-                      className="rumi-input font-mono"
+                      className="rumi-input font-mono sm:w-60"
                     />
                   </div>
-                </div>
+                </motion.div>
+              )}
 
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                  <div className="flex-1 space-y-1.5">
+              {category === "data" && (
+                <motion.div
+                  key="category-data"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                  className="mt-5 space-y-4"
+                >
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Network provider
+                      </label>
+                      <select
+                        value={dataServiceId}
+                        onChange={(e) => setDataServiceId(e.target.value)}
+                        className="rumi-input"
+                      >
+                        {dataProviders.map((p) => (
+                          <option key={p.code} value={p.code}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Router / MiFi SIM phone number
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={routerPhone}
+                        onChange={(e) => setRouterPhone(e.target.value)}
+                        placeholder="08067890123"
+                        className="rumi-input font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
                     <label className="block text-xs font-semibold text-[#191C1F]">
-                      10-digit account number (Landlord / Vendor)
+                      Select data plan (sets pot target automatically)
+                    </label>
+                    <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+                      {dataPlans.map((plan) => {
+                        const selected = selectedProductId === plan.productId;
+                        return (
+                          <button
+                            key={plan.productId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedProductId(plan.productId);
+                              setTargetAmount(plan.amount);
+                            }}
+                            className={`flex min-h-[54px] items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-left text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] ${
+                              selected
+                                ? "border-[#191C1F] bg-[#191C1F] text-white"
+                                : "border-black/10 bg-[#F5F6F8] text-[#191C1F] [@media(hover:hover)]:hover:border-black/25"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-semibold">
+                                {plan.databundle}
+                              </div>
+                              <div
+                                className={`text-[11px] ${
+                                  selected ? "text-white/70" : "text-[#656B72]"
+                                }`}
+                              >
+                                {plan.validity || "Standard"}
+                              </div>
+                            </div>
+                            <span className="shrink-0 font-mono font-semibold">
+                              {formatNgn(plan.amount)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
+              {category === "payout" && (
+                <motion.div
+                  key="category-payout"
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                  className="mt-5 space-y-4"
+                >
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Recipient bank
+                      </label>
+                      <select
+                        value={bankCode}
+                        onChange={(e) => {
+                          setBankCode(e.target.value);
+                          setBankVerified(null);
+                        }}
+                        className="rumi-input"
+                      >
+                        {banks.map((b) => (
+                          <option key={b.bank_code} value={b.bank_code}>
+                            {b.bank_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Total payout amount (NGN)
+                      </label>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={500}
+                        step={500}
+                        required
+                        value={targetAmount}
+                        onChange={(e) => setTargetAmount(Number(e.target.value))}
+                        className="rumi-input font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                    <div className="flex-1 space-y-1.5">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        10-digit account number (Landlord / Vendor)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={10}
+                        required
+                        value={accountNumber}
+                        onChange={(e) => {
+                          setAccountNumber(e.target.value.replace(/\D/g, ""));
+                          setBankVerified(null);
+                        }}
+                        placeholder="0123456789"
+                        className="rumi-input font-mono"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      disabled={verifyingBank}
+                      onClick={handleVerifyBank}
+                      className="rumi-pill-dark w-full px-6 py-3 text-xs sm:w-auto sm:py-3.5"
+                    >
+                      {verifyingBank ? "Verifying..." : "Verify Account"}
+                    </button>
+                  </div>
+
+                  {bankVerified && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+                      className="flex items-center gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs text-[#0B7A43]"
+                    >
+                      <CheckCircle size={18} weight="fill" className="shrink-0" />
+                      <span className="font-semibold">{bankVerified.accountName}</span>
+                    </motion.div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-[#191C1F]">
+                      Transfer narration
                     </label>
                     <input
                       type="text"
-                      maxLength={10}
-                      required
-                      value={accountNumber}
-                      onChange={(e) => {
-                        setAccountNumber(e.target.value.replace(/\D/g, ""));
-                        setBankVerified(null);
-                      }}
-                      placeholder="0123456789"
-                      className="rumi-input font-mono"
+                      value={payoutNarration}
+                      onChange={(e) => setPayoutNarration(e.target.value)}
+                      className="rumi-input"
                     />
                   </div>
-                  <button
-                    type="button"
-                    disabled={verifyingBank}
-                    onClick={handleVerifyBank}
-                    className="rumi-pill-dark px-6 py-3.5 text-xs"
-                  >
-                    {verifyingBank ? "Verifying..." : "Verify Account"}
-                  </button>
-                </div>
-
-                {bankVerified && (
-                  <div className="flex items-center gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs text-[#0B7A43]">
-                    <CheckCircle size={18} weight="fill" className="shrink-0" />
-                    <span className="font-semibold">{bankVerified.accountName}</span>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#191C1F]">
-                    Transfer narration
-                  </label>
-                  <input
-                    type="text"
-                    value={payoutNarration}
-                    onChange={(e) => setPayoutNarration(e.target.value)}
-                    className="rumi-input"
-                  />
-                </div>
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           {/* Step 3: Roommate Split Ledger */}
-          <div className="rumi-surface p-6 sm:p-8">
+          <div className="rumi-surface p-5 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-bold text-[#191C1F]">
@@ -848,38 +930,66 @@ export function CreatePotForm() {
                 </p>
               </div>
 
-              <div className="inline-flex rounded-full bg-[#F5F6F8] p-1 text-xs">
-                <button
-                  type="button"
-                  onClick={() => setSplitMode("equal")}
-                  className={`rounded-full px-4 py-1.5 font-semibold transition ${
-                    splitMode === "equal"
-                      ? "bg-[#191C1F] text-white"
-                      : "text-[#656B72] hover:text-[#191C1F]"
-                  }`}
-                >
-                  Equal Split
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSplitMode("custom")}
-                  className={`rounded-full px-4 py-1.5 font-semibold transition ${
-                    splitMode === "custom"
-                      ? "bg-[#191C1F] text-white"
-                      : "text-[#656B72] hover:text-[#191C1F]"
-                  }`}
-                >
-                  Custom
-                </button>
-              </div>
+              <LayoutGroup id="split-mode-toggle">
+                <div className="inline-flex rounded-full bg-[#F5F6F8] p-1 text-xs">
+                  {(["equal", "custom"] as const).map((mode) => {
+                    const active = splitMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setSplitMode(mode)}
+                        className={`relative min-h-[36px] rounded-full px-4 py-1.5 font-semibold transition-colors duration-150 ${
+                          active
+                            ? "text-white"
+                            : "text-[#656B72] [@media(hover:hover)]:hover:text-[#191C1F]"
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="split-mode-pill"
+                            transition={{
+                              type: "spring",
+                              stiffness: 440,
+                              damping: 32,
+                            }}
+                            className="absolute inset-0 rounded-full bg-[#191C1F]"
+                          />
+                        )}
+                        <span className="relative z-10">
+                          {mode === "equal" ? "Equal Split" : "Custom"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
             </div>
 
             <div className="mt-5 space-y-3">
-              {roommates.map((row, idx) => (
+              {displayRoommates.map((row, idx) => (
                 <div
                   key={row.id}
-                  className="grid items-center gap-2.5 rounded-2xl border border-black/[0.06] bg-[#F5F6F8] p-3 sm:grid-cols-12"
+                  className="grid items-center gap-2.5 rounded-2xl border border-black/[0.06] bg-[#F5F6F8] p-3.5 sm:grid-cols-12 sm:p-3"
                 >
+                  {/* Mobile Row Header */}
+                  <div className="flex items-center justify-between sm:hidden">
+                    <span className="text-[11px] font-semibold text-[#656B72]">
+                      {idx === 0
+                        ? "Roommate 1 · Organizer"
+                        : `Roommate ${idx + 1}`}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={roommates.length <= 1}
+                      onClick={() => removeRoommate(row.id)}
+                      aria-label={`Remove roommate ${idx + 1}`}
+                      className="flex h-9 w-9 items-center justify-center rounded-full text-[#656B72] transition active:bg-[#FDECEC] active:text-[#B42318] disabled:opacity-30"
+                    >
+                      <Trash size={15} weight="bold" />
+                    </button>
+                  </div>
+
                   <div className="sm:col-span-4">
                     <input
                       type="text"
@@ -889,7 +999,7 @@ export function CreatePotForm() {
                       onChange={(e) =>
                         updateRoommate(row.id, "name", e.target.value)
                       }
-                      className="w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-xs text-[#191C1F] outline-none focus:border-[#191C1F]"
+                      className="min-h-[44px] w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-base text-[#191C1F] outline-none focus:border-[#191C1F] sm:min-h-0 sm:text-xs"
                     />
                   </div>
                   <div className="sm:col-span-4">
@@ -901,17 +1011,21 @@ export function CreatePotForm() {
                       onChange={(e) =>
                         updateRoommate(row.id, "email", e.target.value)
                       }
-                      className="w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-xs text-[#191C1F] outline-none focus:border-[#191C1F]"
+                      className="min-h-[44px] w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-base text-[#191C1F] outline-none focus:border-[#191C1F] sm:min-h-0 sm:text-xs"
                     />
                   </div>
                   <div className="sm:col-span-3">
                     {splitMode === "equal" ? (
-                      <div className="rounded-xl bg-white/80 px-3 py-2 font-mono text-xs font-semibold text-[#191C1F]">
-                        {formatNgn(equalShares[idx] ?? 0)}
+                      <div className="flex min-h-[40px] items-center justify-between rounded-xl bg-white/80 px-3 py-2 font-mono text-sm font-semibold text-[#191C1F] sm:min-h-0 sm:text-xs">
+                        <span className="font-sans text-xs font-normal text-[#656B72] sm:hidden">
+                          Share
+                        </span>
+                        <span>{formatNgn(equalShares[idx] ?? 0)}</span>
                       </div>
                     ) : (
                       <input
                         type="number"
+                        inputMode="numeric"
                         min={1}
                         required
                         value={row.customAmount}
@@ -922,11 +1036,11 @@ export function CreatePotForm() {
                             Number(e.target.value),
                           )
                         }
-                        className="w-full rounded-xl border border-black/10 bg-white px-3 py-2 font-mono text-xs text-[#191C1F] outline-none focus:border-[#191C1F]"
+                        className="min-h-[44px] w-full rounded-xl border border-black/10 bg-white px-3 py-2 font-mono text-base text-[#191C1F] outline-none focus:border-[#191C1F] sm:min-h-0 sm:text-xs"
                       />
                     )}
                   </div>
-                  <div className="flex justify-end sm:col-span-1">
+                  <div className="hidden justify-end sm:col-span-1 sm:flex">
                     <button
                       type="button"
                       disabled={roommates.length <= 1}
@@ -962,26 +1076,30 @@ export function CreatePotForm() {
           </div>
 
           {error && (
-            <div className="flex items-center gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
-              <WarningCircle size={18} weight="fill" className="shrink-0" />
+            <div className="flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
+              <WarningCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <Link href="/" className="rumi-pill-outline px-6 py-3 text-sm">
+          <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row sm:items-center sm:justify-end">
+            <Link
+              href="/pots"
+              className="rumi-pill-outline w-full px-6 py-3 text-sm sm:w-auto"
+            >
               Cancel
             </Link>
             <button
               type="submit"
               disabled={submitting}
-              className="rumi-pill-dark px-7 py-3 text-sm"
+              className="rumi-pill-dark w-full px-7 py-3 text-sm sm:w-auto"
             >
               <span>{submitting ? "Creating Pot..." : "Launch Pot"}</span>
               <ArrowRight size={16} weight="bold" />
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

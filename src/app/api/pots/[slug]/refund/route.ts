@@ -7,12 +7,27 @@ import {
   isNovacConfigured,
   novac,
 } from "@/lib/novac";
+import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 export async function POST(
   _req: NextRequest,
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const authResult = await requireAuthenticatedUser(
+      "Sign in to your rumi account to manage pot refunds.",
+    );
+    if (!authResult.ok) {
+      return authResult.response;
+    }
+
+    if (!isServerConvexConfigured()) {
+      return NextResponse.json(
+        { error: "Database is not configured for this deployment." },
+        { status: 503 },
+      );
+    }
+
     const { slug } = await context.params;
     const record = await fetchQuery(api.pots.getBySlug, { slug });
     if (!record) {
@@ -20,9 +35,28 @@ export async function POST(
     }
 
     const { pot } = record;
+    if (
+      authResult.user.email &&
+      pot.creatorEmail.toLowerCase() !== authResult.user.email.toLowerCase()
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Only the pot organizer who created this pot can cancel and refund everyone.",
+        },
+        { status: 403 },
+      );
+    }
+
     if (pot.status === "fulfilled") {
       return NextResponse.json(
         { error: "Cannot refund a pot that has already been fulfilled." },
+        { status: 400 },
+      );
+    }
+    if (pot.status === "refunded" || pot.status === "refunding") {
+      return NextResponse.json(
+        { error: "Refunds have already been initiated for this pot." },
         { status: 400 },
       );
     }

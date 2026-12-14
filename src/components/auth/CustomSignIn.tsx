@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, useSignIn } from "@clerk/nextjs";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
   EnvelopeSimple,
@@ -16,10 +17,21 @@ import {
 } from "@phosphor-icons/react";
 import { AuthShell } from "./AuthShell";
 
+const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+
 type SignInView = "credentials" | "email-code" | "mfa" | "forgot-request" | "forgot-reset";
+
+function getSafeRedirectUrl(raw: string | null): string {
+  if (!raw) return "/";
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/";
+  return trimmed;
+}
 
 export function CustomSignIn() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTarget = getSafeRedirectUrl(searchParams.get("redirect_url"));
   const { isSignedIn } = useAuth();
   const { signIn, errors, fetchStatus } = useSignIn();
 
@@ -38,10 +50,10 @@ export function CustomSignIn() {
     await signIn.finalize({
       navigate: ({ session, decorateUrl }) => {
         if (session?.currentTask) {
-          router.push("/");
+          router.push(redirectTarget);
           return;
         }
-        const url = decorateUrl("/");
+        const url = decorateUrl(redirectTarget);
         if (url.startsWith("http")) {
           window.location.href = url;
         } else {
@@ -195,7 +207,7 @@ export function CustomSignIn() {
     setLocalError(null);
     const { error } = await signIn.sso({
       strategy: "oauth_google",
-      redirectUrl: "/",
+      redirectUrl: redirectTarget,
       redirectCallbackUrl: "/sso-callback",
     });
     if (error) {
@@ -238,336 +250,366 @@ export function CustomSignIn() {
 
   return (
     <AuthShell mode="sign-in">
-      {view === "credentials" && (
-        <div>
-          <h1 className="font-display text-4xl font-bold tracking-[-0.035em] text-[#191C1F]">
-            Welcome back
-          </h1>
-          <p className="mt-2 text-sm text-[#656B72]">
-            Sign in to create roommate pots, track shares, and view verified tokens.
-          </p>
-
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={handleGoogleSSO}
-            className="rumi-pill-outline mt-7 w-full px-5 py-3 text-sm"
+      <AnimatePresence mode="wait">
+        {view === "credentials" && (
+          <motion.div
+            key="signin-credentials"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
           >
-            <GoogleLogo size={18} weight="bold" />
-            <span>Continue with Google</span>
-          </button>
+            <h1 className="font-display text-3xl font-bold tracking-[-0.035em] text-[#191C1F] sm:text-4xl">
+              Welcome back
+            </h1>
+            <p className="mt-2 text-sm text-[#656B72]">
+              Sign in to create roommate pots, track shares, and view verified tokens.
+            </p>
 
-          <div className="my-6 flex items-center gap-3">
-            <div className="h-px flex-1 bg-black/10" />
-            <span className="text-xs font-medium text-[#656B72]">or with email</span>
-            <div className="h-px flex-1 bg-black/10" />
-          </div>
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={handleGoogleSSO}
+              className="rumi-pill-outline mt-6 w-full px-5 py-3 text-sm sm:mt-7"
+            >
+              <GoogleLogo size={18} weight="bold" />
+              <span>Continue with Google</span>
+            </button>
 
-          {globalError && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
-              <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
-              <span>{globalError}</span>
-            </div>
-          )}
-
-          <form onSubmit={handlePasswordSignIn} className="space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="signin-email"
-                className="block text-xs font-semibold text-[#191C1F]"
-              >
-                Email address
-              </label>
-              <input
-                id="signin-email"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="tunde@student.oauife.edu.ng"
-                className="rumi-input"
-              />
-              {errors?.fields?.identifier && (
-                <p className="text-xs text-[#B42318]">
-                  {errors.fields.identifier.message}
-                </p>
-              )}
+            <div className="my-5 flex items-center gap-3 sm:my-6">
+              <div className="h-px flex-1 bg-black/10" />
+              <span className="text-xs font-medium text-[#656B72]">or with email</span>
+              <div className="h-px flex-1 bg-black/10" />
             </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+            {globalError && (
+              <div className="mb-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+                <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{globalError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handlePasswordSignIn} className="space-y-4">
+              <div className="space-y-1.5">
                 <label
-                  htmlFor="signin-password"
+                  htmlFor="signin-email"
                   className="block text-xs font-semibold text-[#191C1F]"
                 >
-                  Password
+                  Email address
                 </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLocalError(null);
-                    setView("forgot-request");
-                  }}
-                  className="text-xs font-medium text-[#0075EB] hover:underline"
-                >
-                  Forgot password?
-                </button>
-              </div>
-              <div className="relative">
                 <input
-                  id="signin-password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
+                  id="signin-email"
+                  type="email"
+                  autoComplete="email"
                   required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="rumi-input pr-11"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="tunde@student.oauife.edu.ng"
+                  className="rumi-input"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#656B72] hover:text-[#191C1F]"
-                >
-                  {showPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
-                </button>
+                {errors?.fields?.identifier && (
+                  <p className="text-xs text-[#B42318]">
+                    {errors.fields.identifier.message}
+                  </p>
+                )}
               </div>
-              {errors?.fields?.password && (
-                <p className="text-xs text-[#B42318]">
-                  {errors.fields.password.message}
-                </p>
-              )}
-            </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="signin-password"
+                    className="block text-xs font-semibold text-[#191C1F]"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalError(null);
+                      setView("forgot-request");
+                    }}
+                    className="py-1 text-xs font-medium text-[#0075EB] hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    id="signin-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="rumi-input pr-12"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-[#656B72] transition-colors hover:text-[#191C1F]"
+                  >
+                    {showPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+                {errors?.fields?.password && (
+                  <p className="text-xs text-[#B42318]">
+                    {errors.fields.password.message}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="rumi-pill-dark mt-2 w-full px-6 py-3.5 text-sm"
+              >
+                <span>{isBusy ? "Signing in..." : "Sign in"}</span>
+                <ArrowRight size={16} weight="bold" />
+              </button>
+            </form>
 
             <button
-              type="submit"
+              type="button"
               disabled={isBusy}
-              className="rumi-pill-dark mt-2 w-full px-6 py-3.5 text-sm"
+              onClick={handleSendEmailCode}
+              className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-[#656B72] transition-[background-color,color] duration-150 [@media(hover:hover)]:hover:bg-[#F5F6F8] [@media(hover:hover)]:hover:text-[#191C1F]"
             >
-              <span>{isBusy ? "Signing in..." : "Sign in"}</span>
-              <ArrowRight size={16} weight="bold" />
+              <EnvelopeSimple size={15} weight="bold" />
+              <span>Sign in with a one-time email code instead</span>
             </button>
-          </form>
 
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={handleSendEmailCode}
-            className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-[#656B72] transition hover:bg-[#F5F6F8] hover:text-[#191C1F]"
-          >
-            <EnvelopeSimple size={15} weight="bold" />
-            <span>Sign in with a one-time email code instead</span>
-          </button>
-
-          <p className="mt-7 text-center text-sm text-[#656B72]">
-            New to rumi?{" "}
-            <Link
-              href="/sign-up"
-              className="font-semibold text-[#191C1F] underline-offset-4 hover:underline"
-            >
-              Create an account
-            </Link>
-          </p>
-        </div>
-      )}
-
-      {(view === "email-code" || view === "mfa") && (
-        <div>
-          <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5F6F8] text-[#191C1F]">
-            <ShieldCheck size={24} weight="bold" />
-          </div>
-          <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
-            Check your inbox
-          </h1>
-          <p className="mt-2 text-sm text-[#656B72]">
-            {infoMessage || "Enter the 6-digit verification code sent to your email."}
-          </p>
-
-          {globalError && (
-            <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
-              <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
-              <span>{globalError}</span>
-            </div>
-          )}
-
-          <form
-            onSubmit={view === "email-code" ? handleVerifyEmailCode : handleVerifyMfa}
-            className="mt-6 space-y-4"
-          >
-            <div className="space-y-1.5">
-              <label
-                htmlFor="signin-otp"
-                className="block text-xs font-semibold text-[#191C1F]"
+            <p className="mt-6 text-center text-sm text-[#656B72] sm:mt-7">
+              New to rumi?{" "}
+              <Link
+                href={
+                  redirectTarget !== "/"
+                    ? `/sign-up?redirect_url=${encodeURIComponent(redirectTarget)}`
+                    : "/sign-up"
+                }
+                className="font-semibold text-[#191C1F] underline-offset-4 hover:underline"
               >
-                6-digit verification code
-              </label>
-              <input
-                id="signin-otp"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="123456"
-                className="rumi-input font-mono text-center text-lg tracking-[0.3em]"
-              />
-              {errors?.fields?.code && (
-                <p className="text-xs text-[#B42318]">{errors.fields.code.message}</p>
-              )}
+                Create an account
+              </Link>
+            </p>
+          </motion.div>
+        )}
+
+        {(view === "email-code" || view === "mfa") && (
+          <motion.div
+            key="signin-otp"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+          >
+            <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5F6F8] text-[#191C1F]">
+              <ShieldCheck size={24} weight="bold" />
             </div>
+            <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
+              Check your inbox
+            </h1>
+            <p className="mt-2 text-sm text-[#656B72]">
+              {infoMessage || "Enter the 6-digit verification code sent to your email."}
+            </p>
+
+            {globalError && (
+              <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+                <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{globalError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={view === "email-code" ? handleVerifyEmailCode : handleVerifyMfa}
+              className="mt-6 space-y-4"
+            >
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signin-otp"
+                  className="block text-xs font-semibold text-[#191C1F]"
+                >
+                  6-digit verification code
+                </label>
+                <input
+                  id="signin-otp"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="123456"
+                  className="rumi-input font-mono text-center text-lg tracking-[0.3em]"
+                />
+                {errors?.fields?.code && (
+                  <p className="text-xs text-[#B42318]">{errors.fields.code.message}</p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
+              >
+                <span>{isBusy ? "Verifying..." : "Verify & continue"}</span>
+                <ArrowRight size={16} weight="bold" />
+              </button>
+            </form>
 
             <button
-              type="submit"
-              disabled={isBusy}
-              className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
+              type="button"
+              onClick={() => {
+                signIn.reset();
+                setCode("");
+                setLocalError(null);
+                setView("credentials");
+              }}
+              className="mt-4 min-h-[44px] w-full text-center text-xs font-semibold text-[#656B72] hover:text-[#191C1F]"
             >
-              <span>{isBusy ? "Verifying..." : "Verify & continue"}</span>
-              <ArrowRight size={16} weight="bold" />
+              Back to sign in
             </button>
-          </form>
+          </motion.div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => {
-              signIn.reset();
-              setCode("");
-              setLocalError(null);
-              setView("credentials");
-            }}
-            className="mt-5 w-full text-center text-xs font-semibold text-[#656B72] hover:text-[#191C1F]"
+        {view === "forgot-request" && (
+          <motion.div
+            key="signin-forgot-request"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
           >
-            Back to sign in
-          </button>
-        </div>
-      )}
-
-      {view === "forgot-request" && (
-        <div>
-          <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5F6F8] text-[#191C1F]">
-            <Key size={22} weight="bold" />
-          </div>
-          <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
-            Reset your password
-          </h1>
-          <p className="mt-2 text-sm text-[#656B72]">
-            We&apos;ll send a 6-digit reset code to your registered email address.
-          </p>
-
-          {globalError && (
-            <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
-              <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
-              <span>{globalError}</span>
+            <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5F6F8] text-[#191C1F]">
+              <Key size={22} weight="bold" />
             </div>
-          )}
+            <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
+              Reset your password
+            </h1>
+            <p className="mt-2 text-sm text-[#656B72]">
+              We&apos;ll send a 6-digit reset code to your registered email address.
+            </p>
 
-          <form onSubmit={handleForgotRequest} className="mt-6 space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="forgot-email"
-                className="block text-xs font-semibold text-[#191C1F]"
+            {globalError && (
+              <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+                <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{globalError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleForgotRequest} className="mt-6 space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="forgot-email"
+                  className="block text-xs font-semibold text-[#191C1F]"
+                >
+                  Email address
+                </label>
+                <input
+                  id="forgot-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="tunde@student.oauife.edu.ng"
+                  className="rumi-input"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
               >
-                Email address
-              </label>
-              <input
-                id="forgot-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="tunde@student.oauife.edu.ng"
-                className="rumi-input"
-              />
-            </div>
+                <span>{isBusy ? "Sending code..." : "Send reset code"}</span>
+              </button>
+            </form>
 
             <button
-              type="submit"
-              disabled={isBusy}
-              className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
+              type="button"
+              onClick={() => {
+                setLocalError(null);
+                setView("credentials");
+              }}
+              className="mt-4 min-h-[44px] w-full text-center text-xs font-semibold text-[#656B72] hover:text-[#191C1F]"
             >
-              <span>{isBusy ? "Sending code..." : "Send reset code"}</span>
+              Back to sign in
             </button>
-          </form>
+          </motion.div>
+        )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setLocalError(null);
-              setView("credentials");
-            }}
-            className="mt-5 w-full text-center text-xs font-semibold text-[#656B72] hover:text-[#191C1F]"
+        {view === "forgot-reset" && (
+          <motion.div
+            key="signin-forgot-reset"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
           >
-            Back to sign in
-          </button>
-        </div>
-      )}
+            <h1 className="font-display text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
+              Set a new password
+            </h1>
+            <p className="mt-2 text-sm text-[#656B72]">
+              {infoMessage || "Enter your reset code and choose a new password."}
+            </p>
 
-      {view === "forgot-reset" && (
-        <div>
-          <h1 className="font-display text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
-            Set a new password
-          </h1>
-          <p className="mt-2 text-sm text-[#656B72]">
-            {infoMessage || "Enter your reset code and choose a new password."}
-          </p>
+            {globalError && (
+              <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+                <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{globalError}</span>
+              </div>
+            )}
 
-          {globalError && (
-            <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
-              <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
-              <span>{globalError}</span>
-            </div>
-          )}
+            <form onSubmit={handleForgotReset} className="mt-6 space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="reset-code"
+                  className="block text-xs font-semibold text-[#191C1F]"
+                >
+                  Reset code
+                </label>
+                <input
+                  id="reset-code"
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="123456"
+                  className="rumi-input font-mono text-center text-base tracking-[0.25em]"
+                />
+              </div>
 
-          <form onSubmit={handleForgotReset} className="mt-6 space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="reset-code"
-                className="block text-xs font-semibold text-[#191C1F]"
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="reset-password"
+                  className="block text-xs font-semibold text-[#191C1F]"
+                >
+                  New password
+                </label>
+                <input
+                  id="reset-password"
+                  type="password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Minimum 8 characters"
+                  className="rumi-input"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
               >
-                Reset code
-              </label>
-              <input
-                id="reset-code"
-                type="text"
-                inputMode="numeric"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="123456"
-                className="rumi-input font-mono text-center text-base tracking-[0.25em]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="reset-password"
-                className="block text-xs font-semibold text-[#191C1F]"
-              >
-                New password
-              </label>
-              <input
-                id="reset-password"
-                type="password"
-                required
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Minimum 8 characters"
-                className="rumi-input"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={isBusy}
-              className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
-            >
-              <span>{isBusy ? "Updating password..." : "Update password & sign in"}</span>
-            </button>
-          </form>
-        </div>
-      )}
+                <span>{isBusy ? "Updating password..." : "Update password & sign in"}</span>
+              </button>
+            </form>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </AuthShell>
   );
 }

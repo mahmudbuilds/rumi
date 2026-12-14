@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
 import { generatePotSlug } from "@/lib/format";
+import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 interface CreatePotRequestBody {
   title: string;
@@ -42,9 +43,40 @@ interface CreatePotRequestBody {
   }>;
 }
 
+const VALID_CATEGORIES = new Set(["electricity", "data", "payout"]);
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function POST(req: NextRequest) {
   try {
+    const authResult = await requireAuthenticatedUser(
+      "Sign in or create a rumi account to launch a pot.",
+    );
+    if (!authResult.ok) {
+      return authResult.response;
+    }
+
+    if (!isServerConvexConfigured()) {
+      return NextResponse.json(
+        { error: "Database is not configured for this deployment." },
+        { status: 503 },
+      );
+    }
+
     const body = (await req.json()) as CreatePotRequestBody;
+
+    if (!VALID_CATEGORIES.has(body.category)) {
+      return NextResponse.json(
+        { error: "Invalid pot category." },
+        { status: 400 },
+      );
+    }
+
+    if (body.splitMode !== "equal" && body.splitMode !== "custom") {
+      return NextResponse.json(
+        { error: "Invalid split mode." },
+        { status: 400 },
+      );
+    }
 
     if (!body.title?.trim() || !body.hostelOrArea?.trim()) {
       return NextResponse.json(
@@ -53,16 +85,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!body.creatorName?.trim() || !body.creatorEmail?.trim()) {
+    if (!Array.isArray(body.roommates) || body.roommates.length < 1 || body.roommates.length > 25) {
       return NextResponse.json(
-        { error: "Creator name and email are required." },
-        { status: 400 },
-      );
-    }
-
-    if (!Array.isArray(body.roommates) || body.roommates.length < 1) {
-      return NextResponse.json(
-        { error: "Add at least one roommate contributor." },
+        { error: "Add between 1 and 25 roommate contributors." },
         { status: 400 },
       );
     }
@@ -75,12 +100,71 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (body.category === "electricity" && !body.electricityDetails?.meterNumber) {
+      return NextResponse.json(
+        { error: "Validate the electricity meter before creating this pot." },
+        { status: 400 },
+      );
+    }
+    if (body.category === "data" && !body.dataDetails?.productId) {
+      return NextResponse.json(
+        { error: "Select a data plan before creating this pot." },
+        { status: 400 },
+      );
+    }
+    if (body.category === "payout" && !body.payoutDetails?.accountNumber) {
+      return NextResponse.json(
+        { error: "Verify the recipient bank account before creating this pot." },
+        { status: 400 },
+      );
+    }
+
     const sanitizedRoommates = body.roommates.map((r) => ({
-      name: r.name.trim(),
-      email: r.email.trim().toLowerCase(),
+      name: r.name?.trim() ?? "",
+      email: r.email?.trim().toLowerCase() ?? "",
       phone: r.phone?.trim() || undefined,
-      expectedAmount: Math.max(1, Math.round(Number(r.expectedAmount))),
+      expectedAmount: Math.round(Number(r.expectedAmount)),
     }));
+
+    for (const mate of sanitizedRoommates) {
+      if (!mate.name || !EMAIL_REGEX.test(mate.email)) {
+        return NextResponse.json(
+          { error: "Every roommate must have a valid name and email address." },
+          { status: 400 },
+        );
+      }
+      if (!Number.isFinite(mate.expectedAmount) || mate.expectedAmount < 1) {
+        return NextResponse.json(
+          { error: "Each roommate share must be at least NGN 1." },
+          { status: 400 },
+        );
+      }
+    }
+
+    const shareTotal = sanitizedRoommates.reduce(
+      (sum, mate) => sum + mate.expectedAmount,
+      0,
+    );
+    if (shareTotal !== targetAmount) {
+      return NextResponse.json(
+        {
+          error: `Roommate shares sum to NGN ${shareTotal.toLocaleString()}, which does not match target NGN ${targetAmount.toLocaleString()}.`,
+        },
+        { status: 400 },
+      );
+    }
+
+    const creatorEmail =
+      authResult.user.email || body.creatorEmail?.trim().toLowerCase();
+    const creatorName =
+      body.creatorName?.trim() || authResult.user.fullName;
+
+    if (!creatorName || !EMAIL_REGEX.test(creatorEmail)) {
+      return NextResponse.json(
+        { error: "Creator name and valid email are required." },
+        { status: 400 },
+      );
+    }
 
     const slug = generatePotSlug(body.title);
 
@@ -89,8 +173,8 @@ export async function POST(req: NextRequest) {
       title: body.title.trim(),
       hostelOrArea: body.hostelOrArea.trim(),
       category: body.category,
-      creatorName: body.creatorName.trim(),
-      creatorEmail: body.creatorEmail.trim().toLowerCase(),
+      creatorName,
+      creatorEmail,
       targetAmount,
       splitMode: body.splitMode,
       electricityDetails:

@@ -9,12 +9,27 @@ import {
   novac,
 } from "@/lib/novac";
 import { splitFirstAndLastName } from "@/lib/format";
+import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const authResult = await requireAuthenticatedUser(
+      "Create or sign in to a rumi account before contributing to a pot.",
+    );
+    if (!authResult.ok) {
+      return authResult.response;
+    }
+
+    if (!isServerConvexConfigured()) {
+      return NextResponse.json(
+        { error: "Database is not configured for this deployment." },
+        { status: 503 },
+      );
+    }
+
     const { slug } = await context.params;
     const body = (await req.json()) as {
       contributionId?: string;
@@ -89,9 +104,11 @@ export async function POST(
         potId: pot._id,
         contributionId: contribution._id,
         roommateName: contribution.roommateName,
+        authenticatedUserId: authResult.user.userId,
+        authenticatedEmail: authResult.user.email,
       },
       checkoutCustomerData: {
-        email: contribution.roommateEmail,
+        email: authResult.user.email || contribution.roommateEmail,
         firstName,
         lastName,
         phoneNumber: contribution.roommatePhone || "+2348000000000",
@@ -123,11 +140,12 @@ export async function POST(
       endpoint: "POST /api/v1/initiate",
       reference: checkout.data.transactionReference,
       status: "pending",
-      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} Novac checkout for ${contribution.roommateName}`,
+      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} Novac checkout for ${contribution.roommateName} (by ${authResult.user.email || authResult.user.userId})`,
       payloadPreview: JSON.stringify({
         amount: checkout.data.amount,
         options: checkout.data.collectionPaymentOptions,
         redirectUrl,
+        authenticatedUserId: authResult.user.userId,
       }),
     });
 

@@ -3,7 +3,9 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useAuth, useUser } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
+import { motion } from "motion/react";
 import {
   ArrowLeft,
   ArrowsClockwise,
@@ -13,6 +15,7 @@ import {
   Clock,
   Copy,
   Lightning,
+  LockKey,
   Receipt,
   ShareNetwork,
   ShieldCheck,
@@ -24,12 +27,14 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
 import { useConvexConfigured } from "./ConvexClientProvider";
 
+const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+
 export function PotDetailClient({ slug }: { slug: string }) {
   const convexConfigured = useConvexConfigured();
 
   if (!convexConfigured) {
     return (
-      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F5F6F8] px-5 text-center">
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F5F6F8] px-5 pb-28 text-center">
         <h1 className="font-display text-3xl font-bold text-[#191C1F]">
           Live pots unavailable
         </h1>
@@ -40,9 +45,9 @@ export function PotDetailClient({ slug }: { slug: string }) {
           </code>{" "}
           to connect to your live pots database.
         </p>
-        <Link href="/" className="rumi-pill-dark mt-6 px-6 py-3 text-sm">
+        <Link href="/pots" className="rumi-pill-dark mt-6 px-6 py-3 text-sm">
           <ArrowLeft size={15} weight="bold" />
-          <span>Back to rumi</span>
+          <span>Back to Pots</span>
         </Link>
       </div>
     );
@@ -55,6 +60,8 @@ function PotDetailContent({ slug }: { slug: string }) {
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
   const refParam = searchParams.get("ref");
+  const { isSignedIn } = useAuth();
+  const { user } = useUser();
 
   const data = useQuery(api.pots.getBySlug, { slug });
   const potId = data?.pot._id;
@@ -67,6 +74,7 @@ function PotDetailContent({ slug }: { slug: string }) {
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
   const [creatingVa, setCreatingVa] = useState(false);
   const [refunding, setRefunding] = useState(false);
+  const [confirmRefund, setConfirmRefund] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -111,6 +119,16 @@ function PotDetailContent({ slug }: { slug: string }) {
   );
   const remaining = Math.max(0, pot.targetAmount - pot.collectedAmount);
   const paidCount = contributions.filter((c) => c.status === "paid").length;
+
+  const signedInEmail =
+    user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
+  const isOrganizer =
+    Boolean(isSignedIn) &&
+    Boolean(signedInEmail) &&
+    pot.creatorEmail.toLowerCase() === signedInEmail;
+  const potPath = `/pot/${pot.slug}`;
+  const signInHref = `/sign-in?redirect_url=${encodeURIComponent(potPath)}`;
+  const signUpHref = `/sign-up?redirect_url=${encodeURIComponent(potPath)}`;
 
   const shareUrl =
     typeof window !== "undefined"
@@ -222,22 +240,22 @@ function PotDetailContent({ slug }: { slug: string }) {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-[#F5F6F8] pb-28 pt-28">
-      <div className="mx-auto max-w-4xl px-5 sm:px-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-28 sm:pt-28">
+      <div className="mx-auto max-w-4xl px-4 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
           <Link
-            href="/#pots"
-            className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#191C1F] transition hover:border-black/30"
+            href="/pots"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#191C1F] transition-[border-color,transform] duration-150 active:scale-[0.97] [@media(hover:hover)]:hover:border-black/30"
           >
             <ArrowLeft size={14} weight="bold" />
             <span>All Pots</span>
           </Link>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => copyText("link", shareUrl)}
-              className="rumi-pill-outline px-4 py-2 text-xs"
+              className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs sm:min-h-[40px] sm:px-4"
             >
               {copiedLabel === "link" ? (
                 <Check size={14} weight="bold" className="text-[#0B7A43]" />
@@ -251,19 +269,19 @@ function PotDetailContent({ slug }: { slug: string }) {
               href={`https://wa.me/?text=${whatsappText}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="rumi-pill-dark px-4 py-2 text-xs"
+              className="rumi-pill-dark min-h-[38px] px-3.5 py-2 text-xs sm:min-h-[40px] sm:px-4"
             >
               <ShareNetwork size={14} weight="bold" />
-              <span>Share on WhatsApp</span>
+              <span>Share</span>
             </a>
           </div>
         </div>
 
         {/* Callback Banners */}
         {paymentParam === "verified" && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
-            <CheckCircle size={18} weight="fill" className="shrink-0" />
-            <span>
+          <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
+            <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">
               Payment confirmed
               {refParam ? ` (${refParam})` : ""}. Pot progress updated live.
             </span>
@@ -271,9 +289,9 @@ function PotDetailContent({ slug }: { slug: string }) {
         )}
 
         {paymentParam === "pending" && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-2xl bg-[#FFF5DF] px-4 py-3.5 text-xs font-medium text-[#9A5B00]">
-            <Clock size={18} weight="bold" className="shrink-0" />
-            <span>
+          <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FFF5DF] px-4 py-3.5 text-xs font-medium text-[#9A5B00]">
+            <Clock size={18} weight="bold" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">
               Payment is confirming
               {refParam ? ` (${refParam})` : ""}. This page updates automatically
               once cleared.
@@ -282,8 +300,8 @@ function PotDetailContent({ slug }: { slug: string }) {
         )}
 
         {paymentParam === "failed" && (
-          <div className="mt-5 flex items-center gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
-            <WarningCircle size={18} weight="fill" className="shrink-0" />
+          <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
+            <WarningCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
             <span>
               The payment did not go through. You can retry your share below.
             </span>
@@ -291,23 +309,23 @@ function PotDetailContent({ slug }: { slug: string }) {
         )}
 
         {actionError && (
-          <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
-            <WarningCircle size={18} weight="fill" className="shrink-0" />
-            <span>{actionError}</span>
+          <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
+            <WarningCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">{actionError}</span>
           </div>
         )}
 
         {actionSuccess && (
-          <div className="mt-4 flex items-center gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
-            <CheckCircle size={18} weight="fill" className="shrink-0" />
-            <span>{actionSuccess}</span>
+          <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
+            <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">{actionSuccess}</span>
           </div>
         )}
 
-        {/* Pot Hero Summary Card (Revolut High-Contrast Dark Header) */}
-        <section className="mt-6 overflow-hidden rounded-[28px] bg-[#191C1F] p-6 text-white shadow-xl sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div>
+        {/* Pot Hero Summary Card */}
+        <section className="mt-5 overflow-hidden rounded-[24px] bg-[#191C1F] p-5 text-white shadow-xl sm:mt-6 sm:rounded-[28px] sm:p-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-[11px] font-semibold capitalize text-white">
                   {pot.category === "electricity" ? (
@@ -333,7 +351,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                 <span className="text-xs text-white/60">{pot.hostelOrArea}</span>
               </div>
 
-              <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-white sm:text-4xl">
+              <h1 className="font-display mt-3.5 text-2xl font-bold leading-tight tracking-[-0.03em] text-white sm:mt-4 sm:text-4xl">
                 {pot.title}
               </h1>
               <p className="mt-1 text-xs text-white/60">
@@ -342,7 +360,7 @@ function PotDetailContent({ slug }: { slug: string }) {
               </p>
             </div>
 
-            <div className="text-left sm:text-right">
+            <div className="shrink-0 text-left sm:text-right">
               <div className="font-display tabular-nums text-3xl font-bold tracking-[-0.03em] text-white sm:text-4xl">
                 {formatNgn(pot.collectedAmount)}
               </div>
@@ -352,20 +370,22 @@ function PotDetailContent({ slug }: { slug: string }) {
             </div>
           </div>
 
-          <div className="mt-7">
+          <div className="mt-6 sm:mt-7">
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/12">
-              <div
-                className={`h-full rounded-full transition-all duration-500 ${
+              <motion.div
+                initial={false}
+                animate={{ scaleX: pct / 100 }}
+                transition={{ duration: 0.55, ease: EASE_OUT_EXPO }}
+                className={`h-full w-full origin-left rounded-full ${
                   pot.status === "fulfilled"
                     ? "bg-emerald-400"
                     : pot.status === "refunded"
                       ? "bg-rose-400"
                       : "bg-white"
                 }`}
-                style={{ width: `${pct}%` }}
               />
             </div>
-            <div className="mt-2.5 flex flex-wrap items-center justify-between font-mono text-xs text-white/65">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-white/65">
               <span>
                 {paidCount} of {contributions.length} roommates cleared
               </span>
@@ -396,7 +416,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                 </div>
                 <div>
                   <div className="text-white/50">Meter Number</div>
-                  <div className="mt-0.5 font-mono font-semibold text-white">
+                  <div className="mt-0.5 break-all font-mono font-semibold text-white">
                     {pot.electricityDetails.meterNumber} (
                     {pot.electricityDetails.meterType})
                   </div>
@@ -460,7 +480,7 @@ function PotDetailContent({ slug }: { slug: string }) {
 
         {/* Fulfillment Receipt / Electricity Token */}
         {pot.fulfillment && (
-          <section className="mt-6 rounded-[24px] border border-[#0B7A43]/20 bg-[#E7F7EE] p-6">
+          <section className="mt-5 rounded-[22px] border border-[#0B7A43]/20 bg-[#E7F7EE] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[#0B7A43]">
                 <Receipt size={18} weight="fill" />
@@ -476,13 +496,13 @@ function PotDetailContent({ slug }: { slug: string }) {
             </div>
 
             {pot.fulfillment.token && (
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-white p-5 shadow-sm">
-                <div>
+              <div className="mt-4 flex flex-col justify-between gap-4 rounded-2xl bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:p-5">
+                <div className="min-w-0">
                   <div className="text-xs font-medium text-[#656B72]">
                     Prepaid Meter Token{" "}
                     {pot.fulfillment.units ? `· ${pot.fulfillment.units}` : ""}
                   </div>
-                  <div className="mt-1 font-mono text-2xl font-bold tracking-wider text-[#191C1F]">
+                  <div className="mt-1 break-all font-mono text-lg font-bold tracking-wider text-[#191C1F] sm:break-normal sm:text-2xl">
                     {pot.fulfillment.token}
                   </div>
                 </div>
@@ -491,7 +511,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                   onClick={() =>
                     copyText("token", pot.fulfillment?.token ?? "")
                   }
-                  className="rumi-pill-dark px-5 py-2.5 text-xs"
+                  className="rumi-pill-dark w-full px-5 py-2.5 text-xs sm:w-auto"
                 >
                   {copiedLabel === "token" ? (
                     <Check size={14} weight="bold" />
@@ -507,22 +527,61 @@ function PotDetailContent({ slug }: { slug: string }) {
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0B7A43]">
               <span>{pot.fulfillment.providerMessage}</span>
-              <span className="font-mono text-[11px]">
+              <span className="break-all font-mono text-[11px]">
                 REF: {pot.fulfillment.reference}
               </span>
             </div>
           </section>
         )}
 
+        {/* Account Required Banner for Signed-Out Contributors */}
+        {!isSignedIn && pot.status === "collecting" && (
+          <section className="mt-5 rounded-[22px] border border-[#0075EB]/20 bg-[#E8F3FF] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#191C1F] text-white">
+                  <LockKey size={18} weight="fill" />
+                </span>
+                <div>
+                  <h2 className="font-display text-sm font-bold text-[#191C1F] sm:text-base">
+                    Account required to contribute
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#384654]">
+                    Sign in or create a free rumi account before paying your
+                    share so your receipt, meter token, and instant refund
+                    protection are tied to you.
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Link
+                  href={signUpHref}
+                  className="rumi-pill-dark min-h-[40px] px-4 py-2 text-xs"
+                >
+                  Create account
+                </Link>
+                <Link
+                  href={signInHref}
+                  className="rumi-pill-outline min-h-[40px] px-4 py-2 text-xs"
+                >
+                  Log in
+                </Link>
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* Roommate Contributions Ledger */}
-        <section className="rumi-surface mt-6 overflow-hidden">
-          <div className="flex items-center justify-between border-b border-black/[0.06] px-6 py-5">
+        <section className="rumi-surface mt-5 overflow-hidden sm:mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-5 py-4 sm:px-6 sm:py-5">
             <div>
               <h2 className="font-display text-base font-bold text-[#191C1F]">
                 Roommate Shares
               </h2>
               <p className="mt-0.5 text-xs text-[#656B72]">
-                Pay via Card, Bank Transfer, OPay, PalmPay, or USSD.
+                {isSignedIn
+                  ? "Pay via Card, Bank Transfer, OPay, PalmPay, or USSD."
+                  : "Sign in to your rumi account to pay your share."}
               </p>
             </div>
             <span className="rounded-full bg-[#F5F6F8] px-3 py-1 font-mono text-xs font-semibold text-[#191C1F]">
@@ -531,94 +590,117 @@ function PotDetailContent({ slug }: { slug: string }) {
           </div>
 
           <div className="divide-y divide-black/[0.06]">
-            {contributions.map((c) => (
-              <div
-                key={c._id}
-                className="flex flex-col justify-between gap-4 px-6 py-5 sm:flex-row sm:items-center"
-              >
-                <div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-display text-sm font-bold text-[#191C1F]">
-                      {c.roommateName}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                        c.status === "paid"
-                          ? "bg-[#E7F7EE] text-[#0B7A43]"
-                          : c.status === "initiated"
-                            ? "bg-[#E8F3FF] text-[#0075EB]"
-                            : c.status === "refunded" || c.status === "failed"
-                              ? "bg-[#FDECEC] text-[#B42318]"
-                              : "bg-[#FFF5DF] text-[#9A5B00]"
-                      }`}
-                    >
-                      {c.status}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 text-xs text-[#656B72]">
-                    {c.roommateEmail}
-                    {c.novacChannel ? ` · Paid via ${c.novacChannel}` : ""}
-                    {c.refundReference ? ` · Refund ${c.refundReference}` : ""}
-                  </div>
-                  {c.transactionReference && (
-                    <div className="mt-0.5 font-mono text-[11px] text-[#656B72]">
-                      REF: {c.transactionReference}
-                    </div>
-                  )}
-                </div>
+            {contributions.map((c) => {
+              const isCurrentUserRow =
+                Boolean(signedInEmail) &&
+                c.roommateEmail.toLowerCase() === signedInEmail;
 
-                <div className="flex items-center gap-3">
-                  <span className="font-display tabular-nums text-base font-bold text-[#191C1F]">
-                    {formatNgn(c.expectedAmount)}
-                  </span>
-
-                  {c.status === "paid" ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F7EE] px-4 py-2 text-xs font-semibold text-[#0B7A43]">
-                      <CheckCircle size={15} weight="fill" />
-                      <span>Cleared</span>
-                    </span>
-                  ) : pot.status === "collecting" ? (
-                    <div className="flex items-center gap-2">
-                      {c.status === "initiated" && c.transactionReference && (
-                        <button
-                          type="button"
-                          disabled={verifyingRef === c.transactionReference}
-                          onClick={() =>
-                            handleManualVerify(c.transactionReference!)
-                          }
-                          className="rumi-pill-outline px-3.5 py-2 text-xs"
-                        >
-                          <ArrowsClockwise size={13} weight="bold" />
-                          <span>
-                            {verifyingRef === c.transactionReference
-                              ? "Checking..."
-                              : "Verify"}
-                          </span>
-                        </button>
+              return (
+                <div
+                  key={c._id}
+                  className={`flex flex-col justify-between gap-3.5 px-5 py-4 sm:flex-row sm:items-center sm:gap-4 sm:px-6 sm:py-5 ${
+                    isCurrentUserRow ? "bg-[#F9FBFF]" : ""
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-sm font-bold text-[#191C1F]">
+                        {c.roommateName}
+                      </span>
+                      {isCurrentUserRow && (
+                        <span className="rounded-full bg-[#191C1F] px-2 py-0.5 text-[10px] font-semibold text-white">
+                          You
+                        </span>
                       )}
-
-                      <button
-                        type="button"
-                        disabled={payingId === c._id}
-                        onClick={() => handlePayShare(c._id)}
-                        className="rumi-pill-dark px-5 py-2 text-xs"
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                          c.status === "paid"
+                            ? "bg-[#E7F7EE] text-[#0B7A43]"
+                            : c.status === "initiated"
+                              ? "bg-[#E8F3FF] text-[#0075EB]"
+                              : c.status === "refunded" || c.status === "failed"
+                                ? "bg-[#FDECEC] text-[#B42318]"
+                                : "bg-[#FFF5DF] text-[#9A5B00]"
+                        }`}
                       >
-                        {payingId === c._id
-                          ? "Redirecting..."
-                          : `Pay ${formatNgn(c.expectedAmount)}`}
-                      </button>
+                        {c.status}
+                      </span>
                     </div>
-                  ) : null}
+                    <div className="mt-0.5 break-all text-xs text-[#656B72] sm:break-normal">
+                      {c.roommateEmail}
+                      {c.novacChannel ? ` · Paid via ${c.novacChannel}` : ""}
+                      {c.refundReference ? ` · Refund ${c.refundReference}` : ""}
+                    </div>
+                    {c.transactionReference && (
+                      <div className="mt-0.5 break-all font-mono text-[11px] text-[#656B72]">
+                        REF: {c.transactionReference}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 sm:shrink-0 sm:justify-end">
+                    <span className="font-display tabular-nums text-base font-bold text-[#191C1F]">
+                      {formatNgn(c.expectedAmount)}
+                    </span>
+
+                    {c.status === "paid" ? (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F7EE] px-4 py-2 text-xs font-semibold text-[#0B7A43]">
+                        <CheckCircle size={15} weight="fill" />
+                        <span>Cleared</span>
+                      </span>
+                    ) : pot.status === "collecting" ? (
+                      isSignedIn ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {c.status === "initiated" && c.transactionReference && (
+                            <button
+                              type="button"
+                              disabled={verifyingRef === c.transactionReference}
+                              onClick={() =>
+                                handleManualVerify(c.transactionReference!)
+                              }
+                              className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs"
+                            >
+                              <ArrowsClockwise size={13} weight="bold" />
+                              <span>
+                                {verifyingRef === c.transactionReference
+                                  ? "Checking..."
+                                  : "Verify"}
+                              </span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={payingId === c._id}
+                            onClick={() => handlePayShare(c._id)}
+                            className="rumi-pill-dark min-h-[40px] px-5 py-2 text-xs"
+                          >
+                            {payingId === c._id
+                              ? "Redirecting..."
+                              : `Pay ${formatNgn(c.expectedAmount)}`}
+                          </button>
+                        </div>
+                      ) : (
+                        <Link
+                          href={signInHref}
+                          className="rumi-pill-outline min-h-[40px] px-4 py-2 text-xs"
+                        >
+                          <LockKey size={13} weight="bold" />
+                          <span>Sign in to pay</span>
+                        </Link>
+                      )
+                    ) : null}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
         {/* Secondary Row: Virtual Account & Refund Controls */}
-        <div className="mt-6 grid gap-5 md:grid-cols-2">
-          <div className="rumi-surface p-6">
-            <div className="flex items-center justify-between gap-2">
+        <div className="mt-5 grid gap-4 sm:mt-6 sm:gap-5 md:grid-cols-2">
+          <div className="rumi-surface p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-[#191C1F]">
                 Direct Bank Transfer
               </h3>
@@ -627,13 +709,27 @@ function PotDetailContent({ slug }: { slug: string }) {
               </span>
             </div>
 
-            {pot.virtualAccount ? (
+            {!isSignedIn ? (
+              <div className="mt-3">
+                <p className="text-xs leading-relaxed text-[#656B72]">
+                  Sign in or create a free rumi account to view or generate this
+                  pot&apos;s dedicated NGN bank transfer account.
+                </p>
+                <Link
+                  href={signInHref}
+                  className="rumi-pill-outline mt-4 w-full px-5 py-2.5 text-xs sm:w-auto"
+                >
+                  <LockKey size={13} weight="bold" />
+                  <span>Sign in to view account</span>
+                </Link>
+              </div>
+            ) : pot.virtualAccount ? (
               <div className="mt-4 rounded-2xl bg-[#F5F6F8] p-4">
                 <div className="text-xs text-[#656B72]">
                   {pot.virtualAccount.bankName}
                 </div>
-                <div className="mt-1 flex items-center justify-between gap-2">
-                  <span className="font-mono text-xl font-bold text-[#191C1F]">
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-lg font-bold text-[#191C1F] sm:text-xl">
                     {pot.virtualAccount.accountNumber}
                   </span>
                   <button
@@ -641,7 +737,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                     onClick={() =>
                       copyText("va", pot.virtualAccount?.accountNumber ?? "")
                     }
-                    className="rumi-pill-outline px-3 py-1.5 text-xs"
+                    className="rumi-pill-outline min-h-[36px] px-3 py-1.5 text-xs"
                   >
                     {copiedLabel === "va" ? (
                       <Check size={13} weight="bold" className="text-[#0B7A43]" />
@@ -666,7 +762,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                   type="button"
                   disabled={creatingVa || pot.status !== "collecting"}
                   onClick={handleCreateVirtualAccount}
-                  className="rumi-pill-outline mt-4 px-5 py-2.5 text-xs disabled:opacity-40"
+                  className="rumi-pill-outline mt-4 w-full px-5 py-2.5 text-xs disabled:opacity-40 sm:w-auto"
                 >
                   {creatingVa
                     ? "Provisioning Account..."
@@ -676,8 +772,8 @@ function PotDetailContent({ slug }: { slug: string }) {
             )}
           </div>
 
-          <div className="rumi-surface p-6">
-            <div className="flex items-center justify-between gap-2">
+          <div className="rumi-surface p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-[#191C1F]">
                 Group Safety &amp; Refunds
               </h3>
@@ -686,25 +782,66 @@ function PotDetailContent({ slug }: { slug: string }) {
               </span>
             </div>
             <p className="mt-3 text-xs leading-relaxed text-[#656B72]">
-              If roommates cancel before the pot hits 100%, one tap automatically
-              refunds everyone who already paid.
+              If roommates cancel before the pot hits 100%, the organizer can
+              refund everyone who already paid in one tap.
             </p>
-            <button
-              type="button"
-              disabled={refunding || pot.status !== "collecting"}
-              onClick={handleCancelAndRefund}
-              className="mt-4 inline-flex items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 font-display text-xs font-semibold text-[#B42318] transition hover:bg-[#FAD4D4] disabled:opacity-40"
-            >
-              {refunding
-                ? "Processing Refunds..."
-                : "Cancel Pot & Refund Everyone"}
-            </button>
+
+            {!isSignedIn ? (
+              <Link
+                href={signInHref}
+                className="rumi-pill-outline mt-4 w-full px-5 py-2.5 text-xs sm:w-auto"
+              >
+                <LockKey size={13} weight="bold" />
+                <span>Sign in as organizer</span>
+              </Link>
+            ) : !isOrganizer ? (
+              <p className="mt-3 rounded-xl bg-[#F5F6F8] px-3.5 py-2.5 text-[11px] text-[#656B72]">
+                Only pot organizer{" "}
+                <span className="font-semibold text-[#191C1F]">
+                  {pot.creatorName}
+                </span>{" "}
+                can cancel and trigger refunds.
+              </p>
+            ) : confirmRefund ? (
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={refunding || pot.status !== "collecting"}
+                  onClick={() => {
+                    setConfirmRefund(false);
+                    void handleCancelAndRefund();
+                  }}
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#B42318] px-5 py-2.5 font-display text-xs font-semibold text-white transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none"
+                >
+                  {refunding ? "Processing Refunds..." : "Confirm Refund All"}
+                </button>
+                <button
+                  type="button"
+                  disabled={refunding}
+                  onClick={() => setConfirmRefund(false)}
+                  className="rumi-pill-outline min-h-[44px] px-4 py-2.5 text-xs"
+                >
+                  Keep Pot
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={refunding || pot.status !== "collecting"}
+                onClick={() => setConfirmRefund(true)}
+                className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 font-display text-xs font-semibold text-[#B42318] transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:w-auto [@media(hover:hover)]:hover:bg-[#FAD4D4]"
+              >
+                {refunding
+                  ? "Processing Refunds..."
+                  : "Cancel Pot & Refund Everyone"}
+              </button>
+            )}
           </div>
         </div>
 
         {/* Pot Activity History */}
         {potLogs && potLogs.length > 0 && (
-          <section className="rumi-surface mt-6 p-6">
+          <section className="rumi-surface mt-5 p-5 sm:mt-6 sm:p-6">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="font-display text-sm font-bold text-[#191C1F]">
                 Pot Activity

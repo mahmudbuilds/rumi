@@ -3,12 +3,27 @@ import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
 import { novac } from "@/lib/novac";
 import { executePotFulfillment } from "@/lib/fulfillment";
+import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ slug: string }> },
 ) {
   try {
+    const authResult = await requireAuthenticatedUser(
+      "Sign in to your rumi account to verify pot payments.",
+    );
+    if (!authResult.ok) {
+      return authResult.response;
+    }
+
+    if (!isServerConvexConfigured()) {
+      return NextResponse.json(
+        { error: "Database is not configured for this deployment." },
+        { status: 503 },
+      );
+    }
+
     const { slug } = await context.params;
     const body = (await req.json()) as { transactionReference?: string };
     const reference = body.transactionReference?.trim();

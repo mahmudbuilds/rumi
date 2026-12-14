@@ -1,6 +1,7 @@
 "use client";
 
 import { ConvexProvider, ConvexReactClient } from "convex/react";
+import { MotionConfig } from "motion/react";
 import { createContext, ReactNode, useContext } from "react";
 
 const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL?.trim();
@@ -16,17 +17,26 @@ export function useConvexConfigured(): boolean {
 }
 
 export function ConvexClientProvider({ children }: { children: ReactNode }) {
+  const content = (
+    <MotionConfig
+      reducedMotion="user"
+      transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
+    >
+      {children}
+    </MotionConfig>
+  );
+
   if (!convex) {
     return (
       <ConvexConfiguredContext.Provider value={false}>
-        {children}
+        {content}
       </ConvexConfiguredContext.Provider>
     );
   }
 
   return (
     <ConvexConfiguredContext.Provider value={true}>
-      <ConvexProvider client={convex}>{children}</ConvexProvider>
+      <ConvexProvider client={convex}>{content}</ConvexProvider>
     </ConvexConfiguredContext.Provider>
   );
 }

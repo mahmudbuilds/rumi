@@ -2,9 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
 import { NovacApiError, isNovacConfigured, novac } from "@/lib/novac";
+import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+
+async function safeAuditLog(
+  payload: Parameters<typeof fetchMutation<typeof api.audit.logEvent>>[1],
+) {
+  if (!isServerConvexConfigured()) return;
+  try {
+    await fetchMutation(api.audit.logEvent, payload);
+  } catch {
+    // Non-blocking audit write
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
+    const authResult = await requireAuthenticatedUser(
+      "Sign in to your rumi account to validate electricity meters.",
+    );
+    if (!authResult.ok) {
+      return authResult.response;
+    }
+
     const body = (await req.json()) as {
       serviceId?: string;
       meterNumber?: string;
@@ -28,7 +47,7 @@ export async function POST(req: NextRequest) {
         const res = await novac.validateElectricityMeter(serviceId, meterNumber);
         const detail = res.data?.detail;
         if (detail && detail.name) {
-          await fetchMutation(api.audit.logEvent, {
+          await safeAuditLog({
             eventType: "meter_validated",
             endpoint: "POST /api/v1/BillsPayment/validatemeternumber",
             reference: meterNumber,
@@ -55,7 +74,7 @@ export async function POST(req: NextRequest) {
               ? err.message
               : "Meter lookup failed";
 
-        await fetchMutation(api.audit.logEvent, {
+        await safeAuditLog({
           eventType: "meter_validated",
           endpoint: "POST /api/v1/BillsPayment/validatemeternumber",
           reference: meterNumber,
@@ -77,7 +96,7 @@ export async function POST(req: NextRequest) {
       minimumAmount: 1000,
     };
 
-    await fetchMutation(api.audit.logEvent, {
+    await safeAuditLog({
       eventType: "meter_validated",
       endpoint: "POST /api/v1/BillsPayment/validatemeternumber",
       reference: meterNumber,

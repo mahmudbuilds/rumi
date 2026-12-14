@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, useSignUp } from "@clerk/nextjs";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
   EnvelopeSimple,
@@ -15,8 +16,19 @@ import {
 } from "@phosphor-icons/react";
 import { AuthShell } from "./AuthShell";
 
+const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+
+function getSafeRedirectUrl(raw: string | null): string {
+  if (!raw) return "/";
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/";
+  return trimmed;
+}
+
 export function CustomSignUp() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const redirectTarget = getSafeRedirectUrl(searchParams.get("redirect_url"));
   const { isSignedIn } = useAuth();
   const { signUp, errors, fetchStatus } = useSignUp();
 
@@ -36,10 +48,10 @@ export function CustomSignUp() {
     await signUp.finalize({
       navigate: ({ session, decorateUrl }) => {
         if (session?.currentTask) {
-          router.push("/");
+          router.push(redirectTarget);
           return;
         }
-        const url = decorateUrl("/");
+        const url = decorateUrl(redirectTarget);
         if (url.startsWith("http")) {
           window.location.href = url;
         } else {
@@ -116,7 +128,7 @@ export function CustomSignUp() {
     setLocalError(null);
     const { error } = await signUp.sso({
       strategy: "oauth_google",
-      redirectUrl: "/",
+      redirectUrl: redirectTarget,
       redirectCallbackUrl: "/sso-callback",
     });
     if (error) {
@@ -165,256 +177,274 @@ export function CustomSignUp() {
 
   return (
     <AuthShell mode="sign-up">
-      {showVerifyScreen ? (
-        <div>
-          <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5F6F8] text-[#191C1F]">
-            <EnvelopeSimple size={24} weight="bold" />
-          </div>
-          <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
-            Verify your email
-          </h1>
-          <p className="mt-2 text-sm text-[#656B72]">
-            We sent a 6-digit code to{" "}
-            <span className="font-semibold text-[#191C1F]">{email}</span>. Enter it below
-            to activate your rumi account.
-          </p>
-
-          {globalError && (
-            <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
-              <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
-              <span>{globalError}</span>
-            </div>
-          )}
-
-          {resendInfo && (
-            <div className="mt-5 rounded-2xl bg-[#E7F7EE] px-4 py-3 text-xs font-medium text-[#0B7A43]">
-              {resendInfo}
-            </div>
-          )}
-
-          <form onSubmit={handleVerifyEmail} className="mt-6 space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="signup-otp"
-                className="block text-xs font-semibold text-[#191C1F]"
-              >
-                Verification code
-              </label>
-              <input
-                id="signup-otp"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                required
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="123456"
-                className="rumi-input font-mono text-center text-lg tracking-[0.3em]"
-              />
-              {errors?.fields?.code && (
-                <p className="text-xs text-[#B42318]">{errors.fields.code.message}</p>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              disabled={isBusy}
-              className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
-            >
-              <span>{isBusy ? "Activating account..." : "Verify & enter rumi"}</span>
-              <ArrowRight size={16} weight="bold" />
-            </button>
-          </form>
-
-          <div className="mt-5 flex items-center justify-between text-xs">
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={handleResend}
-              className="font-semibold text-[#0075EB] hover:underline"
-            >
-              Resend code
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                signUp.reset();
-                setVerifying(false);
-                setCode("");
-                setLocalError(null);
-              }}
-              className="font-medium text-[#656B72] hover:text-[#191C1F]"
-            >
-              Use another email
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div>
-          <h1 className="font-display text-4xl font-bold tracking-[-0.035em] text-[#191C1F]">
-            Create your account
-          </h1>
-          <p className="mt-2 text-sm text-[#656B72]">
-            Start pooling prepaid electricity, shared MiFi data, and flat rent in under a minute.
-          </p>
-
-          <button
-            type="button"
-            disabled={isBusy}
-            onClick={handleGoogleSSO}
-            className="rumi-pill-outline mt-7 w-full px-5 py-3 text-sm"
+      <AnimatePresence mode="wait">
+        {showVerifyScreen ? (
+          <motion.div
+            key="signup-verify"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
           >
-            <GoogleLogo size={18} weight="bold" />
-            <span>Sign up with Google</span>
-          </button>
-
-          <div className="my-6 flex items-center gap-3">
-            <div className="h-px flex-1 bg-black/10" />
-            <span className="text-xs font-medium text-[#656B72]">or with email</span>
-            <div className="h-px flex-1 bg-black/10" />
-          </div>
-
-          {globalError && (
-            <div className="mb-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
-              <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
-              <span>{globalError}</span>
+            <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5F6F8] text-[#191C1F]">
+              <EnvelopeSimple size={24} weight="bold" />
             </div>
-          )}
+            <h1 className="font-display mt-4 text-3xl font-bold tracking-[-0.03em] text-[#191C1F]">
+              Verify your email
+            </h1>
+            <p className="mt-2 text-sm text-[#656B72]">
+              We sent a 6-digit code to{" "}
+              <span className="font-semibold text-[#191C1F]">{email}</span>. Enter it below
+              to activate your rumi account.
+            </p>
 
-          <form onSubmit={handleCreateAccount} className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            {globalError && (
+              <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+                <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{globalError}</span>
+              </div>
+            )}
+
+            {resendInfo && (
+              <div className="mt-5 rounded-2xl bg-[#E7F7EE] px-4 py-3 text-xs font-medium text-[#0B7A43]">
+                {resendInfo}
+              </div>
+            )}
+
+            <form onSubmit={handleVerifyEmail} className="mt-6 space-y-4">
               <div className="space-y-1.5">
                 <label
-                  htmlFor="signup-first"
+                  htmlFor="signup-otp"
                   className="block text-xs font-semibold text-[#191C1F]"
                 >
-                  First name
+                  Verification code
                 </label>
                 <input
-                  id="signup-first"
+                  id="signup-otp"
                   type="text"
-                  autoComplete="given-name"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                   required
-                  value={firstName}
-                  onChange={(e) => setFirstName(e.target.value)}
-                  placeholder="Chidinma"
-                  className="rumi-input"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  placeholder="123456"
+                  className="rumi-input font-mono text-center text-lg tracking-[0.3em]"
                 />
-                {errors?.fields?.firstName && (
-                  <p className="text-xs text-[#B42318]">
-                    {errors.fields.firstName.message}
-                  </p>
+                {errors?.fields?.code && (
+                  <p className="text-xs text-[#B42318]">{errors.fields.code.message}</p>
                 )}
               </div>
 
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="signup-last"
-                  className="block text-xs font-semibold text-[#191C1F]"
-                >
-                  Last name
-                </label>
-                <input
-                  id="signup-last"
-                  type="text"
-                  autoComplete="family-name"
-                  required
-                  value={lastName}
-                  onChange={(e) => setLastName(e.target.value)}
-                  placeholder="Okafor"
-                  className="rumi-input"
-                />
-                {errors?.fields?.lastName && (
-                  <p className="text-xs text-[#B42318]">
-                    {errors.fields.lastName.message}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="signup-email"
-                className="block text-xs font-semibold text-[#191C1F]"
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="rumi-pill-dark w-full px-6 py-3.5 text-sm"
               >
-                Email address
-              </label>
-              <input
-                id="signup-email"
-                type="email"
-                autoComplete="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="chidinma@student.oauife.edu.ng"
-                className="rumi-input"
-              />
-              {errors?.fields?.emailAddress && (
-                <p className="text-xs text-[#B42318]">
-                  {errors.fields.emailAddress.message}
-                </p>
-              )}
-            </div>
+                <span>{isBusy ? "Activating account..." : "Verify & enter rumi"}</span>
+                <ArrowRight size={16} weight="bold" />
+              </button>
+            </form>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="signup-password"
-                className="block text-xs font-semibold text-[#191C1F]"
+            <div className="mt-4 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handleResend}
+                className="min-h-[40px] font-semibold text-[#0075EB] hover:underline"
               >
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  id="signup-password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Create a strong password"
-                  className="rumi-input pr-11"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#656B72] hover:text-[#191C1F]"
-                >
-                  {showPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-              {errors?.fields?.password && (
-                <p className="text-xs text-[#B42318]">
-                  {errors.fields.password.message}
-                </p>
-              )}
+                Resend code
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  signUp.reset();
+                  setVerifying(false);
+                  setCode("");
+                  setLocalError(null);
+                }}
+                className="min-h-[40px] font-medium text-[#656B72] hover:text-[#191C1F]"
+              >
+                Use another email
+              </button>
             </div>
-
-            {/* Required mount target for Clerk bot protection */}
-            <div id="clerk-captcha" />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="signup-form"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+          >
+            <h1 className="font-display text-3xl font-bold tracking-[-0.035em] text-[#191C1F] sm:text-4xl">
+              Create your account
+            </h1>
+            <p className="mt-2 text-sm text-[#656B72]">
+              Start pooling prepaid electricity, shared MiFi data, and flat rent in under a minute.
+            </p>
 
             <button
-              type="submit"
+              type="button"
               disabled={isBusy}
-              className="rumi-pill-dark mt-2 w-full px-6 py-3.5 text-sm"
+              onClick={handleGoogleSSO}
+              className="rumi-pill-outline mt-6 w-full px-5 py-3 text-sm sm:mt-7"
             >
-              <span>{isBusy ? "Creating account..." : "Create account"}</span>
-              <ArrowRight size={16} weight="bold" />
+              <GoogleLogo size={18} weight="bold" />
+              <span>Sign up with Google</span>
             </button>
-          </form>
 
-          <p className="mt-7 text-center text-sm text-[#656B72]">
-            Already have an account?{" "}
-            <Link
-              href="/sign-in"
-              className="font-semibold text-[#191C1F] underline-offset-4 hover:underline"
-            >
-              Log in
-            </Link>
-          </p>
-        </div>
-      )}
+            <div className="my-5 flex items-center gap-3 sm:my-6">
+              <div className="h-px flex-1 bg-black/10" />
+              <span className="text-xs font-medium text-[#656B72]">or with email</span>
+              <div className="h-px flex-1 bg-black/10" />
+            </div>
+
+            {globalError && (
+              <div className="mb-5 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+                <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{globalError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleCreateAccount} className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="signup-first"
+                    className="block text-xs font-semibold text-[#191C1F]"
+                  >
+                    First name
+                  </label>
+                  <input
+                    id="signup-first"
+                    type="text"
+                    autoComplete="given-name"
+                    required
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    placeholder="Chidinma"
+                    className="rumi-input"
+                  />
+                  {errors?.fields?.firstName && (
+                    <p className="text-xs text-[#B42318]">
+                      {errors.fields.firstName.message}
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="signup-last"
+                    className="block text-xs font-semibold text-[#191C1F]"
+                  >
+                    Last name
+                  </label>
+                  <input
+                    id="signup-last"
+                    type="text"
+                    autoComplete="family-name"
+                    required
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    placeholder="Okafor"
+                    className="rumi-input"
+                  />
+                  {errors?.fields?.lastName && (
+                    <p className="text-xs text-[#B42318]">
+                      {errors.fields.lastName.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-email"
+                  className="block text-xs font-semibold text-[#191C1F]"
+                >
+                  Email address
+                </label>
+                <input
+                  id="signup-email"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="chidinma@student.oauife.edu.ng"
+                  className="rumi-input"
+                />
+                {errors?.fields?.emailAddress && (
+                  <p className="text-xs text-[#B42318]">
+                    {errors.fields.emailAddress.message}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="signup-password"
+                  className="block text-xs font-semibold text-[#191C1F]"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="signup-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Create a strong password"
+                    className="rumi-input pr-12"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-[#656B72] transition-colors hover:text-[#191C1F]"
+                  >
+                    {showPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+                {errors?.fields?.password && (
+                  <p className="text-xs text-[#B42318]">
+                    {errors.fields.password.message}
+                  </p>
+                )}
+              </div>
+
+              {/* Required mount target for Clerk bot protection */}
+              <div id="clerk-captcha" />
+
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="rumi-pill-dark mt-2 w-full px-6 py-3.5 text-sm"
+              >
+                <span>{isBusy ? "Creating account..." : "Create account"}</span>
+                <ArrowRight size={16} weight="bold" />
+              </button>
+            </form>
+
+            <p className="mt-6 text-center text-sm text-[#656B72] sm:mt-7">
+              Already have an account?{" "}
+              <Link
+                href={
+                  redirectTarget !== "/"
+                    ? `/sign-in?redirect_url=${encodeURIComponent(redirectTarget)}`
+                    : "/sign-in"
+                }
+                className="font-semibold text-[#191C1F] underline-offset-4 hover:underline"
+              >
+                Log in
+              </Link>
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </AuthShell>
   );
 }

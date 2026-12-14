@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
 import { GeistMono } from "geist/font/mono";
@@ -7,6 +7,14 @@ import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 import { ConvexClientProvider } from "@/components/ConvexClientProvider";
 import { Navbar } from "@/components/Navbar";
+import { MobileBottomNav } from "@/components/MobileBottomNav";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#ffffff",
+};
 
 export const metadata: Metadata = {
   title: "rumi — Split flat bills without chasing alerts",
@@ -36,6 +44,9 @@ export default function RootLayout({
               <Navbar />
             </Suspense>
             <main>{children}</main>
+            <Suspense fallback={null}>
+              <MobileBottomNav />
+            </Suspense>
           </ConvexClientProvider>
         </ClerkProvider>
       </body>

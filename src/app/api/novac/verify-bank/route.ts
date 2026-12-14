@@ -2,9 +2,28 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
 import { NovacApiError, isNovacConfigured, novac } from "@/lib/novac";
+import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+
+async function safeAuditLog(
+  payload: Parameters<typeof fetchMutation<typeof api.audit.logEvent>>[1],
+) {
+  if (!isServerConvexConfigured()) return;
+  try {
+    await fetchMutation(api.audit.logEvent, payload);
+  } catch {
+    // Non-blocking audit write
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
+    const authResult = await requireAuthenticatedUser(
+      "Sign in to your rumi account to verify recipient bank accounts.",
+    );
+    if (!authResult.ok) {
+      return authResult.response;
+    }
+
     const body = (await req.json()) as {
       bankCode?: string;
       accountNumber?: string;
@@ -27,7 +46,7 @@ export async function POST(req: NextRequest) {
       try {
         const res = await novac.verifyBankAccount(bankCode, accountNumber, "NGN");
         if (res.success && res.data) {
-          await fetchMutation(api.audit.logEvent, {
+          await safeAuditLog({
             eventType: "bank_verified",
             endpoint: "POST /api/v1/banks/account/verify",
             reference: accountNumber,
@@ -48,7 +67,7 @@ export async function POST(req: NextRequest) {
               ? err.message
               : "Account verification failed";
 
-        await fetchMutation(api.audit.logEvent, {
+        await safeAuditLog({
           eventType: "bank_verified",
           endpoint: "POST /api/v1/banks/account/verify",
           reference: accountNumber,
@@ -63,7 +82,7 @@ export async function POST(req: NextRequest) {
     }
 
     const fallbackName = `VERIFIED RECIPIENT (${accountNumber.slice(-4)})`;
-    await fetchMutation(api.audit.logEvent, {
+    await safeAuditLog({
       eventType: "bank_verified",
       endpoint: "POST /api/v1/banks/account/verify",
       reference: accountNumber,

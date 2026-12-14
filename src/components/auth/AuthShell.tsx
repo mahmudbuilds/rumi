@@ -24,11 +24,11 @@ export function AuthShell({ mode, children }: AuthShellProps) {
       <div className="relative hidden overflow-hidden bg-[#0B0D10] lg:col-span-6 lg:flex lg:flex-col lg:justify-between lg:p-10 xl:p-14">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -left-24 -top-24 h-[420px] w-[420px] rounded-full bg-[#0075EB]/20 blur-[120px]"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-24 -right-24 h-[380px] w-[380px] rounded-full bg-emerald-500/12 blur-[120px]"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(50% 45% at 10% 10%, rgba(0, 117, 235, 0.22) 0%, rgba(0, 117, 235, 0) 70%), radial-gradient(45% 40% at 92% 92%, rgba(16, 185, 129, 0.14) 0%, rgba(16, 185, 129, 0) 70%)",
+          }}
         />
 
         {/* Brand Mark */}
@@ -120,11 +120,11 @@ export function AuthShell({ mode, children }: AuthShellProps) {
       </div>
 
       {/* Right Clean Auth Form Panel */}
-      <div className="flex flex-col justify-between px-6 py-8 sm:px-10 lg:col-span-6 lg:px-16 xl:px-24">
-        <div className="flex items-center justify-between">
+      <div className="flex flex-col justify-between px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-10 sm:py-8 lg:col-span-6 lg:px-16 xl:px-24">
+        <div className="flex items-center justify-between gap-3">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 rounded-full border border-black/10 px-3.5 py-1.5 text-xs font-medium text-[#191C1F] transition hover:border-black/30 hover:bg-[#F5F6F8]"
+            className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-black/10 px-3.5 py-1.5 text-xs font-medium text-[#191C1F] transition-[border-color,background-color,transform] duration-150 active:scale-[0.97] [@media(hover:hover)]:hover:border-black/30 [@media(hover:hover)]:hover:bg-[#F5F6F8]"
           >
             <ArrowLeft size={14} weight="bold" />
             <span>Back to rumi</span>
@@ -138,11 +138,11 @@ export function AuthShell({ mode, children }: AuthShellProps) {
           </Link>
         </div>
 
-        <div className="mx-auto my-auto w-full max-w-[410px] py-10">
+        <div className="mx-auto my-auto w-full max-w-[410px] py-8 sm:py-10">
           {children}
         </div>
 
-        <div className="flex items-center justify-between text-xs text-[#656B72]">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#656B72]">
           <span>Protected &amp; encrypted</span>
           <span>rumi campus bills</span>
         </div>
