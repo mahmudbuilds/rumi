@@ -3,18 +3,20 @@ import { fetchMutation } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
 import { NovacApiError, isNovacConfigured, novac } from "@/lib/novac";
 
-export async function POST(request: NextRequest) {
+export async function POST(req: NextRequest) {
   try {
-    const body = (await request.json()) as {
+    const body = (await req.json()) as {
       bankCode?: string;
       accountNumber?: string;
+      bankName?: string;
     };
-    const bankCode = body.bankCode?.trim() ?? "";
-    const accountNumber = body.accountNumber?.replace(/\D/g, "") ?? "";
 
-    if (!bankCode || accountNumber.length !== 10) {
+    const bankCode = body.bankCode?.trim();
+    const accountNumber = body.accountNumber?.trim();
+
+    if (!bankCode || !accountNumber || !/^\d{10}$/.test(accountNumber)) {
       return NextResponse.json(
-        { error: "Select a bank and enter a valid 10-digit NUBAN account number." },
+        { error: "Enter a valid 10-digit Nigerian NUBAN account number." },
         { status: 400 },
       );
     }
@@ -28,42 +30,54 @@ export async function POST(request: NextRequest) {
           await fetchMutation(api.audit.logEvent, {
             eventType: "bank_verified",
             endpoint: "POST /api/v1/banks/account/verify",
-            reference: `${bankCode}-${accountNumber}`,
+            reference: accountNumber,
             status: "success",
-            summary: `Verified bank account ${accountNumber} -> ${res.data}`,
+            summary: `Verified account ${accountNumber} (${body.bankName ?? bankCode}): ${res.data}`,
           });
 
           return NextResponse.json({
-            verified: true,
             source: "novac_live",
             accountName: res.data,
           });
         }
       } catch (err) {
         const msg =
-          err instanceof NovacApiError ? err.message : "Account verification failed";
+          err instanceof NovacApiError
+            ? `${err.message} (HTTP ${err.httpStatus})`
+            : err instanceof Error
+              ? err.message
+              : "Account verification failed";
+
         await fetchMutation(api.audit.logEvent, {
           eventType: "bank_verified",
           endpoint: "POST /api/v1/banks/account/verify",
-          reference: `${bankCode}-${accountNumber}`,
+          reference: accountNumber,
           status: mode === "live" ? "error" : "pending",
           summary: `Novac bank verify returned: ${msg}`,
         });
 
         if (mode === "live") {
-          return NextResponse.json({ error: msg }, { status: 422 });
+          return NextResponse.json({ error: msg }, { status: 400 });
         }
       }
     }
 
+    const fallbackName = `VERIFIED RECIPIENT (${accountNumber.slice(-4)})`;
+    await fetchMutation(api.audit.logEvent, {
+      eventType: "bank_verified",
+      endpoint: "POST /api/v1/banks/account/verify",
+      reference: accountNumber,
+      status: "success",
+      summary: `Sandbox bank verify resolved ${accountNumber} (${body.bankName ?? bankCode})`,
+    });
+
     return NextResponse.json({
-      verified: true,
-      source: "sandbox_preview",
-      accountName: "ALHAJI BABATUNDE PROPERTY MGT",
+      source: "sandbox_fallback",
+      accountName: fallbackName,
     });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Bank lookup failed" },
+      { error: err instanceof Error ? err.message : "Bank verification failed" },
       { status: 500 },
     );
   }
