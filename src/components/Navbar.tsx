@@ -68,7 +68,7 @@ export function Navbar() {
             </button>
 
             <Link
-              href="/create"
+              href="/new"
               className="inline-flex items-center gap-1.5 rounded-[6px] bg-[#111111] px-3.5 py-1.5 text-xs font-medium text-[#FFFFFF] transition hover:bg-[#333333] active:scale-[0.98]"
             >
               <Plus size={14} weight="bold" />

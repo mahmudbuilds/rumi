@@ -64,3 +64,45 @@ body {
   border-color: #D8D8D4;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
 }
+
+.rumi-btn-primary {
+  background-color: #111111;
+  color: #FFFFFF;
+  border-radius: 6px;
+  transition: background-color 150ms ease, transform 120ms ease;
+}
+
+.rumi-btn-primary:hover {
+  background-color: #333333;
+}
+
+.rumi-btn-primary:active {
+  transform: scale(0.98);
+}
+
+.rumi-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rumi-btn-secondary {
+  background-color: #FFFFFF;
+  color: #111111;
+  border: 1px solid #EAEAEA;
+  border-radius: 6px;
+  transition: border-color 150ms ease, background-color 150ms ease, transform 120ms ease;
+}
+
+.rumi-btn-secondary:hover {
+  border-color: #D0D0CC;
+  background-color: #FBFBFA;
+}
+
+.rumi-btn-secondary:active {
+  transform: scale(0.98);
+}
+
+.rumi-btn-secondary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
