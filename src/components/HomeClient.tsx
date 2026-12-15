@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
   ArrowRight,
@@ -16,7 +16,6 @@ import {
   ShieldCheck,
 } from "@phosphor-icons/react";
 import { RevolutHero } from "./RevolutHero";
-import { JudgeAuditDrawer } from "./JudgeAuditDrawer";
 
 type ShowcaseTab = "electricity" | "data" | "payout";
 
@@ -104,26 +103,7 @@ const SHOWCASE_MODES: Record<
 
 export function HomeClient() {
   const [activeTab, setActiveTab] = useState<ShowcaseTab>("electricity");
-  const [auditOpen, setAuditOpen] = useState(false);
-  const [novacMode, setNovacMode] = useState<"test" | "live" | "unconfigured">(
-    "unconfigured",
-  );
   const activeMode = SHOWCASE_MODES[activeTab];
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/novac/status")
-      .then((res) => res.json())
-      .then((data: { mode?: "test" | "live" | "unconfigured" }) => {
-        if (active && data.mode) {
-          setNovacMode(data.mode);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
 
   return (
     <div className="bg-white text-[#191C1F]">
@@ -513,23 +493,10 @@ export function HomeClient() {
               >
                 Sign up
               </Link>
-              <button
-                type="button"
-                onClick={() => setAuditOpen(true)}
-                className="py-1 transition-colors hover:text-white"
-              >
-                System Status
-              </button>
             </div>
           </div>
         </div>
       </footer>
-
-      <JudgeAuditDrawer
-        open={auditOpen}
-        onClose={() => setAuditOpen(false)}
-        novacMode={novacMode}
-      />
     </div>
   );
 }

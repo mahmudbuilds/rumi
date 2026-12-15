@@ -57,7 +57,7 @@ rumi/
     │   ├── sign-up/[[...sign-up]]/page.tsx
     │   ├── sso-callback/page.tsx
     │   └── api/
-    │       ├── novac/          # Providers, status, meter validation, bank verify
+    │       ├── novac/          # Providers, meter validation, bank verify
     │       ├── pots/           # Create pot, pay share, verify, virtual account, refund
     │       ├── payment/callback/
     │       └── webhooks/novac/ # IP-whitelisted Novac webhook handler
@@ -67,7 +67,6 @@ rumi/
     │   ├── Navbar.tsx          # Scroll-aware transparent-to-frosted consumer nav
     │   ├── CreatePotForm.tsx   # Meter/data/bank validated pot creation wizard
     │   ├── PotDetailClient.tsx # Shareable pot tracker, checkout, VA & refunds
-    │   ├── JudgeAuditDrawer.tsx# Live Novac API audit & sandbox credentials drawer
     │   └── auth/               # AuthShell, CustomSignIn, CustomSignUp
     └── lib/
         ├── novac.ts            # Novac API client helpers
