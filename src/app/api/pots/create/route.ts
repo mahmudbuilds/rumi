@@ -36,9 +36,10 @@ interface CreatePotRequestBody {
     narration: string;
   };
   roommates: Array<{
-    name: string;
-    email: string;
+    name?: string;
+    email?: string;
     phone?: string;
+    isOpenSlot?: boolean;
     expectedAmount: number;
   }>;
 }
@@ -85,9 +86,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!Array.isArray(body.roommates) || body.roommates.length < 1 || body.roommates.length > 25) {
+    if (
+      !Array.isArray(body.roommates) ||
+      body.roommates.length < 1 ||
+      body.roommates.length > 25
+    ) {
       return NextResponse.json(
-        { error: "Add between 1 and 25 roommate contributors." },
+        { error: "Add between 1 and 25 roommate shares." },
         { status: 400 },
       );
     }
@@ -119,17 +124,49 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const sanitizedRoommates = body.roommates.map((r) => ({
-      name: r.name?.trim() ?? "",
-      email: r.email?.trim().toLowerCase() ?? "",
-      phone: r.phone?.trim() || undefined,
-      expectedAmount: Math.round(Number(r.expectedAmount)),
-    }));
+    const creatorEmail =
+      authResult.user.email || body.creatorEmail?.trim().toLowerCase() || "";
+    const creatorName =
+      body.creatorName?.trim() || authResult.user.fullName;
+
+    if (!creatorName || !EMAIL_REGEX.test(creatorEmail)) {
+      return NextResponse.json(
+        { error: "Creator name and valid email are required." },
+        { status: 400 },
+      );
+    }
+
+    const sanitizedRoommates = body.roommates.map((r, idx) => {
+      const isOrganizerSlot = idx === 0;
+      const trimmedEmail = r.email?.trim().toLowerCase() || "";
+      const trimmedName = r.name?.trim() || "";
+      const expectedAmount = Math.round(Number(r.expectedAmount));
+
+      if (isOrganizerSlot) {
+        return {
+          name: trimmedName || creatorName,
+          email: trimmedEmail || creatorEmail,
+          phone: r.phone?.trim() || undefined,
+          claimedByUserId: authResult.user.userId,
+          isOpenSlot: false,
+          expectedAmount,
+        };
+      }
+
+      return {
+        name: trimmedName || `Open Share #${idx + 1}`,
+        email: trimmedEmail || undefined,
+        phone: r.phone?.trim() || undefined,
+        claimedByUserId: undefined,
+        isOpenSlot: r.isOpenSlot !== undefined ? r.isOpenSlot : true,
+        expectedAmount,
+      };
+    });
 
     for (const mate of sanitizedRoommates) {
-      if (!mate.name || !EMAIL_REGEX.test(mate.email)) {
+      if (mate.email && !EMAIL_REGEX.test(mate.email)) {
         return NextResponse.json(
-          { error: "Every roommate must have a valid name and email address." },
+          { error: `Invalid email address "${mate.email}". Leave email blank for open slots.` },
           { status: 400 },
         );
       }
@@ -154,18 +191,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const creatorEmail =
-      authResult.user.email || body.creatorEmail?.trim().toLowerCase();
-    const creatorName =
-      body.creatorName?.trim() || authResult.user.fullName;
-
-    if (!creatorName || !EMAIL_REGEX.test(creatorEmail)) {
-      return NextResponse.json(
-        { error: "Creator name and valid email are required." },
-        { status: 400 },
-      );
-    }
-
     const slug = generatePotSlug(body.title);
 
     const created = await fetchMutation(api.pots.createPot, {
@@ -175,6 +200,7 @@ export async function POST(req: NextRequest) {
         ? { hostelOrArea: body.hostelOrArea.trim() }
         : {}),
       category: body.category,
+      creatorUserId: authResult.user.userId,
       creatorName,
       creatorEmail,
       targetAmount,

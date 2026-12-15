@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, useSignUp } from "@clerk/nextjs";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  AppleLogo,
   ArrowRight,
   EnvelopeSimple,
   Eye,
@@ -124,15 +125,16 @@ export function CustomSignUp() {
     setResendInfo(`Fresh verification code sent to ${email.trim()}.`);
   };
 
-  const handleGoogleSSO = async () => {
+  const handleSSO = async (strategy: "oauth_google" | "oauth_apple") => {
     setLocalError(null);
+    const label = strategy === "oauth_apple" ? "Apple" : "Google";
     const { error } = await signUp.sso({
-      strategy: "oauth_google",
+      strategy,
       redirectUrl: redirectTarget,
       redirectCallbackUrl: "/sso-callback",
     });
     if (error) {
-      setLocalError(error.longMessage || error.message || "Google sign-up unavailable.");
+      setLocalError(error.longMessage || error.message || `${label} sign-up unavailable.`);
     }
   };
 
@@ -283,15 +285,27 @@ export function CustomSignUp() {
               Start pooling prepaid electricity, shared MiFi data, and flat rent in under a minute.
             </p>
 
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={handleGoogleSSO}
-              className="rumi-pill-outline mt-6 w-full px-5 py-3 text-sm sm:mt-7"
-            >
-              <GoogleLogo size={18} weight="bold" />
-              <span>Sign up with Google</span>
-            </button>
+            <div className="mt-6 space-y-2.5 sm:mt-7">
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => handleSSO("oauth_google")}
+                className="rumi-pill-outline w-full px-5 py-3 text-sm"
+              >
+                <GoogleLogo size={18} weight="bold" />
+                <span>Sign up with Google</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => handleSSO("oauth_apple")}
+                className="rumi-pill-dark w-full px-5 py-3 text-sm"
+              >
+                <AppleLogo size={18} weight="fill" />
+                <span>Sign up with Apple</span>
+              </button>
+            </div>
 
             <div className="my-5 flex items-center gap-3 sm:my-6">
               <div className="h-px flex-1 bg-black/10" />

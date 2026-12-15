@@ -72,6 +72,29 @@ export async function POST(
       );
     }
 
+    const normalizedUserEmail = authResult.user.email.trim().toLowerCase();
+    const isOpenSlot =
+      contribution.isOpenSlot === true ||
+      (!contribution.claimedByUserId && !contribution.roommateEmail);
+    const isOrganizer =
+      (pot.creatorUserId && pot.creatorUserId === authResult.user.userId) ||
+      (Boolean(normalizedUserEmail) &&
+        pot.creatorEmail.toLowerCase() === normalizedUserEmail);
+    const isSlotOwner =
+      contribution.claimedByUserId === authResult.user.userId ||
+      (Boolean(normalizedUserEmail) &&
+        contribution.roommateEmail?.toLowerCase() === normalizedUserEmail);
+
+    if (!isOpenSlot && !isSlotOwner && !isOrganizer) {
+      return NextResponse.json(
+        {
+          error:
+            "This share slot is already claimed by another roommate. Pick an open share slot instead.",
+        },
+        { status: 409 },
+      );
+    }
+
     const { configured } = isNovacConfigured();
     if (!configured) {
       return NextResponse.json(
@@ -84,14 +107,15 @@ export async function POST(
       );
     }
 
+    const payerDisplayName = isOpenSlot
+      ? authResult.user.fullName
+      : contribution.roommateName;
     const transactionReference = generateNovacReference("RUMI");
     const appOrigin =
       process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
       req.nextUrl.origin;
     const redirectUrl = `${appOrigin}/api/payment/callback`;
-    const { firstName, lastName } = splitFirstAndLastName(
-      contribution.roommateName,
-    );
+    const { firstName, lastName } = splitFirstAndLastName(payerDisplayName);
 
     const checkout = await novac.initiateCheckout({
       transactionReference,
@@ -103,19 +127,19 @@ export async function POST(
         potSlug: pot.slug,
         potId: pot._id,
         contributionId: contribution._id,
-        roommateName: contribution.roommateName,
+        roommateName: payerDisplayName,
         authenticatedUserId: authResult.user.userId,
         authenticatedEmail: authResult.user.email,
       },
       checkoutCustomerData: {
-        email: authResult.user.email || contribution.roommateEmail,
+        email: authResult.user.email || contribution.roommateEmail || "member@rumi.app",
         firstName,
         lastName,
         phoneNumber: contribution.roommatePhone || "+2348000000000",
       },
       checkoutCustomizationData: {
         logoUrl: "",
-        paymentDescription: `${pot.title} (${contribution.roommateName})`,
+        paymentDescription: `${pot.title} (${payerDisplayName})`,
         checkoutModalTitle: "Rumi — Roommate Share",
       },
     });
@@ -131,6 +155,9 @@ export async function POST(
     await fetchMutation(api.pots.markContributionInitiated, {
       contributionId: contribution._id,
       transactionReference: checkout.data.transactionReference,
+      claimerUserId: authResult.user.userId,
+      claimerName: authResult.user.fullName,
+      claimerEmail: authResult.user.email,
     });
 
     await fetchMutation(api.audit.logEvent, {
@@ -140,7 +167,7 @@ export async function POST(
       endpoint: "POST /api/v1/initiate",
       reference: checkout.data.transactionReference,
       status: "pending",
-      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} Novac checkout for ${contribution.roommateName} (by ${authResult.user.email || authResult.user.userId})`,
+      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} Novac checkout for ${payerDisplayName}`,
       payloadPreview: JSON.stringify({
         amount: checkout.data.amount,
         options: checkout.data.collectionPaymentOptions,

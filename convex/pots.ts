@@ -62,6 +62,7 @@ const potDocValidator = v.object({
   title: v.string(),
   hostelOrArea: v.optional(v.string()),
   category: potCategoryValidator,
+  creatorUserId: v.optional(v.string()),
   creatorName: v.string(),
   creatorEmail: v.string(),
   targetAmount: v.number(),
@@ -83,8 +84,10 @@ const contributionDocValidator = v.object({
   potId: v.id("pots"),
   potSlug: v.string(),
   roommateName: v.string(),
-  roommateEmail: v.string(),
+  roommateEmail: v.optional(v.string()),
   roommatePhone: v.optional(v.string()),
+  claimedByUserId: v.optional(v.string()),
+  isOpenSlot: v.optional(v.boolean()),
   expectedAmount: v.number(),
   paidAmount: v.number(),
   status: contributionStatusValidator,
@@ -104,6 +107,8 @@ export const listRecent = query({
       pot: potDocValidator,
       paidCount: v.number(),
       totalContributors: v.number(),
+      openSlotsCount: v.number(),
+      participantUserIds: v.array(v.string()),
     }),
   ),
   handler: async (ctx, args) => {
@@ -121,10 +126,22 @@ export const listRecent = query({
         .withIndex("by_potId", (q) => q.eq("potId", pot._id))
         .take(50);
       const paidCount = contribs.filter((c) => c.status === "paid").length;
+      const openSlotsCount = contribs.filter(
+        (c) => c.status !== "paid" && (c.isOpenSlot === true || (!c.claimedByUserId && !c.roommateEmail)),
+      ).length;
+      const participantUserIds = Array.from(
+        new Set(
+          contribs
+            .map((c) => c.claimedByUserId)
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
       results.push({
         pot,
         paidCount,
         totalContributors: contribs.length,
+        openSlotsCount,
+        participantUserIds,
       });
     }
     return results;
@@ -191,6 +208,7 @@ export const createPot = mutation({
     title: v.string(),
     hostelOrArea: v.optional(v.string()),
     category: potCategoryValidator,
+    creatorUserId: v.optional(v.string()),
     creatorName: v.string(),
     creatorEmail: v.string(),
     targetAmount: v.number(),
@@ -201,8 +219,10 @@ export const createPot = mutation({
     roommates: v.array(
       v.object({
         name: v.string(),
-        email: v.string(),
+        email: v.optional(v.string()),
         phone: v.optional(v.string()),
+        claimedByUserId: v.optional(v.string()),
+        isOpenSlot: v.optional(v.boolean()),
         expectedAmount: v.number(),
       }),
     ),
@@ -224,6 +244,7 @@ export const createPot = mutation({
       title: args.title,
       ...(args.hostelOrArea ? { hostelOrArea: args.hostelOrArea } : {}),
       category: args.category,
+      ...(args.creatorUserId ? { creatorUserId: args.creatorUserId } : {}),
       creatorName: args.creatorName,
       creatorEmail: args.creatorEmail,
       targetAmount: args.targetAmount,
@@ -238,12 +259,19 @@ export const createPot = mutation({
     });
 
     for (const mate of args.roommates) {
+      const isOpenSlot =
+        mate.isOpenSlot !== undefined
+          ? mate.isOpenSlot
+          : !mate.claimedByUserId && !mate.email;
+
       await ctx.db.insert("contributions", {
         potId,
         potSlug: args.slug,
         roommateName: mate.name,
-        roommateEmail: mate.email,
-        roommatePhone: mate.phone,
+        ...(mate.email ? { roommateEmail: mate.email } : {}),
+        ...(mate.phone ? { roommatePhone: mate.phone } : {}),
+        ...(mate.claimedByUserId ? { claimedByUserId: mate.claimedByUserId } : {}),
+        isOpenSlot,
         expectedAmount: mate.expectedAmount,
         paidAmount: 0,
         status: "unpaid",
@@ -270,10 +298,104 @@ export const attachVirtualAccount = mutation({
   },
 });
 
+export const claimContributionSlot = mutation({
+  args: {
+    contributionId: v.id("contributions"),
+    userId: v.string(),
+    userName: v.string(),
+    userEmail: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const contribution = await ctx.db.get(args.contributionId);
+    if (!contribution) throw new Error("Contribution not found");
+
+    const pot = await ctx.db.get(contribution.potId);
+    if (!pot) throw new Error("Pot not found");
+    if (pot.status !== "collecting") {
+      throw new Error(`Pot is currently ${pot.status} and cannot be modified.`);
+    }
+    if (contribution.status === "paid") {
+      throw new Error("This share has already been paid.");
+    }
+
+    const normalizedEmail = args.userEmail.trim().toLowerCase();
+    const isAlreadyOwnedByUser =
+      contribution.claimedByUserId === args.userId ||
+      (Boolean(normalizedEmail) &&
+        contribution.roommateEmail?.toLowerCase() === normalizedEmail);
+    const isOpen =
+      contribution.isOpenSlot === true ||
+      (!contribution.claimedByUserId && !contribution.roommateEmail);
+
+    if (!isOpen && !isAlreadyOwnedByUser) {
+      throw new Error("This share slot has already been claimed by another roommate.");
+    }
+
+    await ctx.db.patch(args.contributionId, {
+      roommateName: args.userName.trim() || contribution.roommateName,
+      ...(normalizedEmail ? { roommateEmail: normalizedEmail } : {}),
+      claimedByUserId: args.userId,
+      isOpenSlot: false,
+    });
+    return null;
+  },
+});
+
+export const releaseContributionSlot = mutation({
+  args: {
+    contributionId: v.id("contributions"),
+    userId: v.string(),
+    userEmail: v.string(),
+    fallbackLabel: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const contribution = await ctx.db.get(args.contributionId);
+    if (!contribution) throw new Error("Contribution not found");
+
+    const pot = await ctx.db.get(contribution.potId);
+    if (!pot) throw new Error("Pot not found");
+    if (pot.status !== "collecting") {
+      throw new Error("Only active collecting pots can release share slots.");
+    }
+    if (contribution.status === "paid") {
+      throw new Error("Cannot release a share that has already been paid.");
+    }
+
+    const normalizedEmail = args.userEmail.trim().toLowerCase();
+    const isOrganizer =
+      (pot.creatorUserId && pot.creatorUserId === args.userId) ||
+      (Boolean(normalizedEmail) &&
+        pot.creatorEmail.toLowerCase() === normalizedEmail);
+    const isOwner =
+      contribution.claimedByUserId === args.userId ||
+      (Boolean(normalizedEmail) &&
+        contribution.roommateEmail?.toLowerCase() === normalizedEmail);
+
+    if (!isOwner && !isOrganizer) {
+      throw new Error("You can only release a share slot you claimed.");
+    }
+
+    await ctx.db.patch(args.contributionId, {
+      roommateName: args.fallbackLabel,
+      roommateEmail: undefined,
+      claimedByUserId: undefined,
+      isOpenSlot: true,
+      status: "unpaid",
+      transactionReference: undefined,
+    });
+    return null;
+  },
+});
+
 export const markContributionInitiated = mutation({
   args: {
     contributionId: v.id("contributions"),
     transactionReference: v.string(),
+    claimerUserId: v.optional(v.string()),
+    claimerName: v.optional(v.string()),
+    claimerEmail: v.optional(v.string()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -281,10 +403,63 @@ export const markContributionInitiated = mutation({
     if (!contribution) throw new Error("Contribution not found");
     if (contribution.status === "paid") return null;
 
-    await ctx.db.patch(args.contributionId, {
+    const pot = await ctx.db.get(contribution.potId);
+    if (!pot) throw new Error("Pot not found");
+
+    const normalizedEmail = args.claimerEmail?.trim().toLowerCase() ?? "";
+    const isOpen =
+      contribution.isOpenSlot === true ||
+      (!contribution.claimedByUserId && !contribution.roommateEmail);
+
+    if (args.claimerUserId) {
+      const isOrganizer =
+        (pot.creatorUserId && pot.creatorUserId === args.claimerUserId) ||
+        (Boolean(normalizedEmail) &&
+          pot.creatorEmail.toLowerCase() === normalizedEmail);
+      const isOwner =
+        contribution.claimedByUserId === args.claimerUserId ||
+        (Boolean(normalizedEmail) &&
+          contribution.roommateEmail?.toLowerCase() === normalizedEmail);
+
+      if (!isOpen && !isOwner && !isOrganizer) {
+        throw new Error(
+          "This share slot has already been claimed by another roommate.",
+        );
+      }
+    }
+
+    const patchData: {
+      status: "initiated";
+      transactionReference: string;
+      claimedByUserId?: string;
+      roommateName?: string;
+      roommateEmail?: string;
+      isOpenSlot?: boolean;
+    } = {
       status: "initiated",
       transactionReference: args.transactionReference,
-    });
+    };
+
+    if (isOpen && args.claimerUserId) {
+      patchData.claimedByUserId = args.claimerUserId;
+      patchData.isOpenSlot = false;
+      if (args.claimerName?.trim()) {
+        patchData.roommateName = args.claimerName.trim();
+      }
+      if (normalizedEmail) {
+        patchData.roommateEmail = normalizedEmail;
+      }
+    } else if (!contribution.claimedByUserId && args.claimerUserId) {
+      const emailMatches =
+        Boolean(normalizedEmail) &&
+        contribution.roommateEmail?.toLowerCase() === normalizedEmail;
+      if (emailMatches) {
+        patchData.claimedByUserId = args.claimerUserId;
+        patchData.isOpenSlot = false;
+      }
+    }
+
+    await ctx.db.patch(args.contributionId, patchData);
     return null;
   },
 });

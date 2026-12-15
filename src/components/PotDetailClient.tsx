@@ -19,8 +19,11 @@ import {
   Receipt,
   ShareNetwork,
   ShieldCheck,
+  UserPlus,
   WarningCircle,
+  WhatsappLogo,
   WifiHigh,
+  X,
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -60,7 +63,8 @@ function PotDetailContent({ slug }: { slug: string }) {
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
   const refParam = searchParams.get("ref");
-  const { isSignedIn } = useAuth();
+  const createdParam = searchParams.get("created") === "1";
+  const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
 
   const data = useQuery(api.pots.getBySlug, { slug });
@@ -71,10 +75,12 @@ function PotDetailContent({ slug }: { slug: string }) {
   );
 
   const [payingId, setPayingId] = useState<string | null>(null);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
   const [creatingVa, setCreatingVa] = useState(false);
   const [refunding, setRefunding] = useState(false);
   const [confirmRefund, setConfirmRefund] = useState(false);
+  const [dismissShareCard, setDismissShareCard] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -119,13 +125,19 @@ function PotDetailContent({ slug }: { slug: string }) {
   );
   const remaining = Math.max(0, pot.targetAmount - pot.collectedAmount);
   const paidCount = contributions.filter((c) => c.status === "paid").length;
+  const openSlotsCount = contributions.filter(
+    (c) =>
+      c.status !== "paid" &&
+      (c.isOpenSlot === true || (!c.claimedByUserId && !c.roommateEmail)),
+  ).length;
 
   const signedInEmail =
     user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
   const isOrganizer =
     Boolean(isSignedIn) &&
-    Boolean(signedInEmail) &&
-    pot.creatorEmail.toLowerCase() === signedInEmail;
+    ((Boolean(userId) && pot.creatorUserId === userId) ||
+      (Boolean(signedInEmail) &&
+        pot.creatorEmail.toLowerCase() === signedInEmail));
   const potPath = `/pot/${pot.slug}`;
   const signInHref = `/sign-in?redirect_url=${encodeURIComponent(potPath)}`;
   const signUpHref = `/sign-up?redirect_url=${encodeURIComponent(potPath)}`;
@@ -138,8 +150,36 @@ function PotDetailContent({ slug }: { slug: string }) {
   const whatsappText = encodeURIComponent(
     pot.fulfillment?.token
       ? `${pot.title} is 100% funded on Rumi! Meter Token: ${pot.fulfillment.token} (${pot.fulfillment.units ?? ""}). View receipt: ${shareUrl}`
-      : `Drop your share for "${pot.title}" (${formatNgn(pot.collectedAmount)} / ${formatNgn(pot.targetAmount)} funded) on Rumi: ${shareUrl}`,
+      : `Claim your share for "${pot.title}" (${formatNgn(pot.collectedAmount)} / ${formatNgn(pot.targetAmount)} funded) on Rumi: ${shareUrl}`,
   );
+
+  const handleSlotAction = async (
+    contributionId: Id<"contributions">,
+    action: "claim" | "release",
+  ) => {
+    setActionError(null);
+    setActionSuccess(null);
+    setClaimingId(contributionId);
+    try {
+      const res = await fetch(`/api/pots/${pot.slug}/claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contributionId, action }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not update share slot.");
+      } else if (action === "claim") {
+        setActionSuccess("Share slot reserved under your account. Pay whenever you're ready.");
+      } else {
+        setActionSuccess("Share slot released back to open.");
+      }
+    } catch {
+      setActionError("Network error while updating share slot.");
+    } finally {
+      setClaimingId(null);
+    }
+  };
 
   const handlePayShare = async (contributionId: Id<"contributions">) => {
     setActionError(null);
@@ -276,6 +316,70 @@ function PotDetailContent({ slug }: { slug: string }) {
             </a>
           </div>
         </div>
+
+        {/* Post-Create Invite Share Card */}
+        {createdParam && !dismissShareCard && pot.status === "collecting" && (
+          <motion.section
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, ease: EASE_OUT_EXPO }}
+            className="mt-5 rounded-[22px] border border-[#0B7A43]/20 bg-[#E7F7EE] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0B7A43] text-white">
+                  <UserPlus size={19} weight="bold" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="font-display text-sm font-bold text-[#0B7A43] sm:text-base">
+                    Pot is live — invite your flatmates
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#14532D]">
+                    {openSlotsCount > 0
+                      ? `Drop this link in your flat group chat so roommates can claim the ${openSlotsCount} open ${openSlotsCount === 1 ? "slot" : "slots"} and pay their share.`
+                      : "Drop this link in your flat group chat so everyone can track progress and grab the receipt."}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss invite banner"
+                onClick={() => setDismissShareCard(true)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#0B7A43]/70 transition hover:bg-black/5 hover:text-[#0B7A43]"
+              >
+                <X size={15} weight="bold" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <a
+                href={`https://wa.me/?text=${whatsappText}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rumi-pill-dark min-h-[42px] w-full px-5 py-2.5 text-xs sm:w-auto"
+              >
+                <WhatsappLogo size={16} weight="fill" />
+                <span>Share to WhatsApp Group</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => copyText("invite-banner", shareUrl)}
+                className="rumi-pill-outline min-h-[42px] w-full px-5 py-2.5 text-xs sm:w-auto"
+              >
+                {copiedLabel === "invite-banner" ? (
+                  <Check size={14} weight="bold" className="text-[#0B7A43]" />
+                ) : (
+                  <Copy size={14} weight="bold" />
+                )}
+                <span>
+                  {copiedLabel === "invite-banner"
+                    ? "Invite Link Copied"
+                    : "Copy Invite Link"}
+                </span>
+              </button>
+            </div>
+          </motion.section>
+        )}
 
         {/* Callback Banners */}
         {paymentParam === "verified" && (
@@ -579,20 +683,64 @@ function PotDetailContent({ slug }: { slug: string }) {
               </h2>
               <p className="mt-0.5 text-xs text-[#656B72]">
                 {isSignedIn
-                  ? "Pay via Card, Bank Transfer, OPay, PalmPay, or USSD."
-                  : "Sign in to your rumi account to pay your share."}
+                  ? openSlotsCount > 0
+                    ? "Claim an open slot or pay your share via Card, Bank Transfer, OPay, PalmPay, or USSD."
+                    : "Pay via Card, Bank Transfer, OPay, PalmPay, or USSD."
+                  : "Sign in to your rumi account to claim a slot and pay your share."}
               </p>
             </div>
-            <span className="shrink-0 rounded-full bg-[#F5F6F8] px-3 py-1 font-mono text-xs font-semibold text-[#191C1F]">
-              {paidCount}/{contributions.length} paid
-            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {openSlotsCount > 0 && pot.status === "collecting" && (
+                <span className="rounded-full bg-[#E8F3FF] px-3 py-1 font-mono text-xs font-semibold text-[#0075EB]">
+                  {openSlotsCount} open
+                </span>
+              )}
+              <span className="rounded-full bg-[#F5F6F8] px-3 py-1 font-mono text-xs font-semibold text-[#191C1F]">
+                {paidCount}/{contributions.length} paid
+              </span>
+            </div>
           </div>
 
           <div className="divide-y divide-black/[0.06]">
-            {contributions.map((c) => {
+            {contributions.map((c, idx) => {
+              const isOpenSlot =
+                c.status !== "paid" &&
+                (c.isOpenSlot === true ||
+                  (!c.claimedByUserId && !c.roommateEmail));
               const isCurrentUserRow =
-                Boolean(signedInEmail) &&
-                c.roommateEmail.toLowerCase() === signedInEmail;
+                !isOpenSlot &&
+                ((Boolean(userId) && c.claimedByUserId === userId) ||
+                  (Boolean(signedInEmail) &&
+                    c.roommateEmail?.toLowerCase() === signedInEmail));
+              const isOrganizerSlot = idx === 0;
+              const canPayRow = isOpenSlot || isCurrentUserRow || isOrganizer;
+              const canReleaseRow =
+                pot.status === "collecting" &&
+                c.status !== "paid" &&
+                !isOpenSlot &&
+                !isOrganizerSlot &&
+                (isCurrentUserRow || isOrganizer);
+
+              const subtitleParts: string[] = [];
+              if (c.status === "paid") {
+                subtitleParts.push(
+                  c.novacChannel
+                    ? `Paid via ${c.novacChannel}`
+                    : "Payment verified",
+                );
+              } else if (c.status === "refunded") {
+                subtitleParts.push(
+                  c.refundReference ? `Refund ${c.refundReference}` : "Refunded",
+                );
+              } else if (isOpenSlot) {
+                subtitleParts.push("Waiting for a roommate to claim");
+              } else if (isOrganizerSlot) {
+                subtitleParts.push("Pot organizer");
+              } else if (isCurrentUserRow) {
+                subtitleParts.push("Reserved under your account");
+              } else {
+                subtitleParts.push("Claimed share");
+              }
 
               return (
                 <div
@@ -611,24 +759,29 @@ function PotDetailContent({ slug }: { slug: string }) {
                           You
                         </span>
                       )}
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
-                          c.status === "paid"
-                            ? "bg-[#E7F7EE] text-[#0B7A43]"
-                            : c.status === "initiated"
-                              ? "bg-[#E8F3FF] text-[#0075EB]"
-                              : c.status === "refunded" || c.status === "failed"
-                                ? "bg-[#FDECEC] text-[#B42318]"
-                                : "bg-[#FFF5DF] text-[#9A5B00]"
-                        }`}
-                      >
-                        {c.status}
-                      </span>
+                      {isOpenSlot && pot.status === "collecting" && (
+                        <span className="rounded-full bg-[#E8F3FF] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#0075EB]">
+                          Open slot
+                        </span>
+                      )}
+                      {(!isOpenSlot || c.status !== "unpaid") && (
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                            c.status === "paid"
+                              ? "bg-[#E7F7EE] text-[#0B7A43]"
+                              : c.status === "initiated"
+                                ? "bg-[#E8F3FF] text-[#0075EB]"
+                                : c.status === "refunded" || c.status === "failed"
+                                  ? "bg-[#FDECEC] text-[#B42318]"
+                                  : "bg-[#FFF5DF] text-[#9A5B00]"
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                      )}
                     </div>
-                    <div className="mt-0.5 break-all text-xs text-[#656B72] sm:break-normal">
-                      {c.roommateEmail}
-                      {c.novacChannel ? ` · Paid via ${c.novacChannel}` : ""}
-                      {c.refundReference ? ` · Refund ${c.refundReference}` : ""}
+                    <div className="mt-0.5 break-words text-xs text-[#656B72]">
+                      {subtitleParts.join(" · ")}
                     </div>
                     {c.transactionReference && (
                       <div className="mt-0.5 break-all font-mono text-[11px] text-[#656B72]">
@@ -668,16 +821,51 @@ function PotDetailContent({ slug }: { slug: string }) {
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            disabled={payingId === c._id}
-                            onClick={() => handlePayShare(c._id)}
-                            className="rumi-pill-dark min-h-[40px] px-5 py-2 text-xs"
-                          >
-                            {payingId === c._id
-                              ? "Redirecting..."
-                              : `Pay ${formatNgn(c.expectedAmount)}`}
-                          </button>
+                          {isOpenSlot && (
+                            <button
+                              type="button"
+                              disabled={claimingId === c._id || payingId === c._id}
+                              onClick={() => handleSlotAction(c._id, "claim")}
+                              className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs"
+                            >
+                              <UserPlus size={13} weight="bold" />
+                              <span>
+                                {claimingId === c._id ? "Claiming..." : "Reserve"}
+                              </span>
+                            </button>
+                          )}
+
+                          {canReleaseRow && (
+                            <button
+                              type="button"
+                              disabled={claimingId === c._id}
+                              onClick={() => handleSlotAction(c._id, "release")}
+                              className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs text-[#656B72]"
+                            >
+                              <span>
+                                {claimingId === c._id ? "Releasing..." : "Release"}
+                              </span>
+                            </button>
+                          )}
+
+                          {canPayRow ? (
+                            <button
+                              type="button"
+                              disabled={payingId === c._id || claimingId === c._id}
+                              onClick={() => handlePayShare(c._id)}
+                              className="rumi-pill-dark min-h-[40px] px-5 py-2 text-xs"
+                            >
+                              {payingId === c._id
+                                ? "Redirecting..."
+                                : isOpenSlot
+                                  ? `Claim & Pay ${formatNgn(c.expectedAmount)}`
+                                  : `Pay ${formatNgn(c.expectedAmount)}`}
+                            </button>
+                          ) : (
+                            <span className="inline-flex min-h-[38px] items-center rounded-full bg-[#F5F6F8] px-3.5 py-2 text-xs font-semibold text-[#656B72]">
+                              Claimed
+                            </span>
+                          )}
                         </div>
                       ) : (
                         <Link
@@ -685,7 +873,9 @@ function PotDetailContent({ slug }: { slug: string }) {
                           className="rumi-pill-outline min-h-[40px] px-4 py-2 text-xs"
                         >
                           <LockKey size={13} weight="bold" />
-                          <span>Sign in to pay</span>
+                          <span>
+                            {isOpenSlot ? "Sign in to join & pay" : "Sign in to pay"}
+                          </span>
                         </Link>
                       )
                     ) : null}

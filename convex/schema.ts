@@ -43,6 +43,7 @@ export default defineSchema({
     title: v.string(),
     hostelOrArea: v.optional(v.string()),
     category: potCategoryValidator,
+    creatorUserId: v.optional(v.string()),
     creatorName: v.string(),
     creatorEmail: v.string(),
     targetAmount: v.number(),
@@ -117,8 +118,10 @@ export default defineSchema({
     potId: v.id("pots"),
     potSlug: v.string(),
     roommateName: v.string(),
-    roommateEmail: v.string(),
+    roommateEmail: v.optional(v.string()),
     roommatePhone: v.optional(v.string()),
+    claimedByUserId: v.optional(v.string()),
+    isOpenSlot: v.optional(v.boolean()),
     expectedAmount: v.number(),
     paidAmount: v.number(),
     status: contributionStatusValidator,
@@ -129,7 +132,8 @@ export default defineSchema({
     paidAt: v.optional(v.number()),
   })
     .index("by_potId", ["potId"])
-    .index("by_transactionReference", ["transactionReference"]),
+    .index("by_transactionReference", ["transactionReference"])
+    .index("by_claimedByUserId", ["claimedByUserId"]),
 
   novacAuditLogs: defineTable({
     potId: v.optional(v.id("pots")),

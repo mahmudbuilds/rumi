@@ -78,9 +78,11 @@ function StatusPill({ status }: { status: string }) {
 function DashboardLiveData({
   firstName,
   email,
+  userId,
 }: {
   firstName: string;
   email: string;
+  userId: string;
 }) {
   const pots = useQuery(api.pots.listRecent, { limit: 40 });
   const recentAudit = useQuery(api.audit.listRecent, { limit: 6 });
@@ -95,14 +97,16 @@ function DashboardLiveData({
       };
     }
 
-    const mine = pots.filter(
-      ({ pot }) =>
-        email && pot.creatorEmail.toLowerCase() === email.toLowerCase(),
-    );
-    const others = pots.filter(
-      ({ pot }) =>
-        !email || pot.creatorEmail.toLowerCase() !== email.toLowerCase(),
-    );
+    const isMine = ({
+      pot,
+      participantUserIds,
+    }: (typeof pots)[number]) =>
+      (Boolean(userId) && pot.creatorUserId === userId) ||
+      (Boolean(email) && pot.creatorEmail.toLowerCase() === email.toLowerCase()) ||
+      (Boolean(userId) && participantUserIds.includes(userId));
+
+    const mine = pots.filter(isMine);
+    const others = pots.filter((item) => !isMine(item));
 
     const sourceForMetrics = mine.length > 0 ? mine : pots;
     const myPooled = sourceForMetrics.reduce(
@@ -126,7 +130,7 @@ function DashboardLiveData({
         totalPots: pots.length,
       },
     };
-  }, [pots, email]);
+  }, [pots, email, userId]);
 
   const copyPotLink = async (slug: string) => {
     const url = `${window.location.origin}/pot/${slug}`;
@@ -511,7 +515,7 @@ function DashboardLiveData({
 }
 
 export function DashboardClient() {
-  const { isSignedIn } = useAuth();
+  const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
   const convexConfigured = useConvexConfigured();
 
@@ -554,7 +558,11 @@ export function DashboardClient() {
             </div>
           </div>
         ) : convexConfigured ? (
-          <DashboardLiveData firstName={firstName} email={email} />
+          <DashboardLiveData
+            firstName={firstName}
+            email={email}
+            userId={userId ?? ""}
+          />
         ) : (
           <div className="space-y-6">
             <section className="rounded-[26px] bg-[#191C1F] p-6 text-white shadow-xl sm:rounded-[30px] sm:p-8">

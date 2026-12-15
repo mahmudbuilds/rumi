@@ -1,23 +1,41 @@
 "use client";
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useAuth, useClerk, useUser } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   ArrowRight,
+  ArrowsClockwise,
+  Camera,
   CheckCircle,
   LockKey,
+  PencilSimple,
   Plus,
   Receipt,
   ShieldCheck,
   SignOut,
+  Trash,
+  UploadSimple,
   UserCircle,
+  WarningCircle,
+  X,
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
 import { useConvexConfigured } from "./ConvexClientProvider";
 
-function MemberOrganizedPots({ email }: { email: string }) {
+const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
+
+function MemberPotsList({
+  email,
+  userId,
+}: {
+  email: string;
+  userId: string;
+}) {
   const pots = useQuery(api.pots.listRecent, { limit: 50 });
 
   if (!pots) {
@@ -30,15 +48,19 @@ function MemberOrganizedPots({ email }: { email: string }) {
     );
   }
 
-  const mine = pots.filter(
-    ({ pot }) => pot.creatorEmail.toLowerCase() === email.toLowerCase(),
-  );
+  const mine = pots.filter(({ pot, participantUserIds }) => {
+    const isCreator =
+      (Boolean(userId) && pot.creatorUserId === userId) ||
+      (Boolean(email) && pot.creatorEmail.toLowerCase() === email.toLowerCase());
+    const isParticipant = Boolean(userId) && participantUserIds.includes(userId);
+    return isCreator || isParticipant;
+  });
 
   if (mine.length === 0) {
     return (
       <div className="rounded-2xl bg-[#F5F6F8] p-6 text-center">
         <p className="text-sm font-medium text-[#191C1F]">
-          You haven&apos;t created any pots yet.
+          You haven&apos;t created or joined any pots yet.
         </p>
         <p className="mt-1 text-xs text-[#656B72]">
           Start an electricity, shared MiFi data, or rent pot in 30 seconds.
@@ -64,7 +86,8 @@ function MemberOrganizedPots({ email }: { email: string }) {
               {pot.title}
             </div>
             <div className="mt-0.5 truncate text-xs text-[#656B72]">
-              {paidCount}/{totalContributors} paid · {formatRelativeTime(pot.createdAt)}
+              {paidCount}/{totalContributors} paid ·{" "}
+              {formatRelativeTime(pot.createdAt)}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
@@ -76,7 +99,11 @@ function MemberOrganizedPots({ email }: { email: string }) {
                 {pot.status}
               </div>
             </div>
-            <ArrowRight size={15} weight="bold" className="hidden text-[#656B72] min-[380px]:block" />
+            <ArrowRight
+              size={15}
+              weight="bold"
+              className="hidden text-[#656B72] min-[380px]:block"
+            />
           </div>
         </Link>
       ))}
@@ -85,16 +112,215 @@ function MemberOrganizedPots({ email }: { email: string }) {
 }
 
 export function AccountClient() {
-  const { isSignedIn } = useAuth();
+  const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
   const { signOut } = useClerk();
   const convexConfigured = useConvexConfigured();
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
+  const [capturedPreviewUrl, setCapturedPreviewUrl] = useState<string | null>(null);
+  const [capturedFile, setCapturedFile] = useState<File | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoSuccess, setPhotoSuccess] = useState<string | null>(null);
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
 
   const email = user?.primaryEmailAddress?.emailAddress ?? "";
   const fullName =
     [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
     user?.username ||
     "Rumi Member";
+
+  const initials = fullName
+    .split(" ")
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+
+  const externalAvatarUrl =
+    user?.externalAccounts?.find((account) => Boolean(account.imageUrl))
+      ?.imageUrl ?? null;
+  const profileImageUrl = user?.hasImage
+    ? user.imageUrl
+    : externalAvatarUrl || (user?.imageUrl ?? null);
+  const showAvatarImage =
+    Boolean(profileImageUrl) && failedImageUrl !== profileImageUrl;
+
+  const stopCameraStream = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  }, []);
+
+  const clearCapturedPreview = useCallback(() => {
+    setCapturedPreviewUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setCapturedFile(null);
+  }, []);
+
+  const closePhotoModal = useCallback(() => {
+    stopCameraStream();
+    clearCapturedPreview();
+    setPhotoError(null);
+    setPhotoModalOpen(false);
+  }, [stopCameraStream, clearCapturedPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, []);
+
+  const startLiveCamera = async (nextFacing: "user" | "environment" = facingMode) => {
+    setPhotoError(null);
+    clearCapturedPreview();
+    stopCameraStream();
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      cameraInputRef.current?.click();
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacing },
+          width: { ideal: 720 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setFacingMode(nextFacing);
+      setCameraActive(true);
+    } catch {
+      // Fallback cleanly to the native device camera picker if live preview is unavailable
+      cameraInputRef.current?.click();
+    }
+  };
+
+  useEffect(() => {
+    if (!cameraActive || !videoRef.current || !streamRef.current) return;
+    videoRef.current.srcObject = streamRef.current;
+    void videoRef.current.play().catch(() => {});
+  }, [cameraActive]);
+
+  const handleCaptureSnapshot = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    const size = Math.min(video.videoWidth, video.videoHeight);
+    const sx = (video.videoWidth - size) / 2;
+    const sy = (video.videoHeight - size) / 2;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 640;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    if (facingMode === "user") {
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(video, sx, sy, size, size, 0, 0, canvas.width, canvas.height);
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          setPhotoError("Could not capture photo. Try again.");
+          return;
+        }
+        const file = new File([blob], `rumi-avatar-${Date.now()}.jpg`, {
+          type: "image/jpeg",
+        });
+        stopCameraStream();
+        const url = URL.createObjectURL(blob);
+        setCapturedPreviewUrl(url);
+        setCapturedFile(file);
+      },
+      "image/jpeg",
+      0.92,
+    );
+  };
+
+  const uploadProfileFile = async (file: File) => {
+    if (!user) return;
+    if (!file.type.startsWith("image/")) {
+      setPhotoError("Please select a valid image file (PNG, JPG, or WebP).");
+      return;
+    }
+    if (file.size > MAX_AVATAR_BYTES) {
+      setPhotoError("Image must be 10 MB or smaller.");
+      return;
+    }
+
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      await user.setProfileImage({ file });
+      await user.reload();
+      setFailedImageUrl(null);
+      setPhotoSuccess("Profile photo updated.");
+      closePhotoModal();
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error
+          ? err.message
+          : "Could not update your profile photo. Please try again.",
+      );
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    await uploadProfileFile(file);
+  };
+
+  const handleRemovePhoto = async () => {
+    if (!user) return;
+    setPhotoError(null);
+    setPhotoBusy(true);
+    try {
+      await user.setProfileImage({ file: null });
+      await user.reload();
+      setFailedImageUrl(null);
+      setPhotoSuccess("Profile photo removed.");
+      closePhotoModal();
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error
+          ? err.message
+          : "Could not remove profile photo.",
+      );
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   return (
     <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-24 sm:pt-28">
@@ -166,18 +392,72 @@ export function AccountClient() {
           </div>
         ) : (
           <div className="space-y-5 sm:space-y-6">
+            {/* Hidden file pickers for upload and native mobile camera capture */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={handleFileSelected}
+              className="hidden"
+            />
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="user"
+              onChange={handleFileSelected}
+              className="hidden"
+            />
+
+            {photoSuccess && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#E7F7EE] px-4 py-3 text-xs font-medium text-[#0B7A43]">
+                <div className="flex items-center gap-2">
+                  <CheckCircle size={16} weight="fill" className="shrink-0" />
+                  <span>{photoSuccess}</span>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss notification"
+                  onClick={() => setPhotoSuccess(null)}
+                  className="rounded-full p-1 text-[#0B7A43]/70 hover:bg-black/5 hover:text-[#0B7A43]"
+                >
+                  <X size={13} weight="bold" />
+                </button>
+              </div>
+            )}
+
             {/* Profile Card */}
             <section className="overflow-hidden rounded-[24px] bg-[#191C1F] p-5 text-white shadow-xl sm:rounded-[28px] sm:p-8">
               <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                 <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
-                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-white/14 font-display text-xl font-bold text-white">
-                    {fullName
-                      .split(" ")
-                      .map((part) => part[0])
-                      .join("")
-                      .slice(0, 2)
-                      .toUpperCase()}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoSuccess(null);
+                      setPhotoError(null);
+                      setPhotoModalOpen(true);
+                    }}
+                    aria-label="Edit profile picture"
+                    className="group relative h-16 w-16 shrink-0 rounded-full ring-2 ring-white/25 transition-transform duration-150 active:scale-95 sm:h-[72px] sm:w-[72px]"
+                  >
+                    <div className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-white/14 font-display text-xl font-bold text-white">
+                      {showAvatarImage && profileImageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={profileImageUrl}
+                          alt={fullName}
+                          onError={() => setFailedImageUrl(profileImageUrl)}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        initials
+                      )}
+                    </div>
+                    <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#191C1F] bg-white text-[#191C1F] shadow-sm transition-transform duration-150 group-hover:scale-105">
+                      <Camera size={12} weight="fill" />
+                    </span>
+                  </button>
+
                   <div className="min-w-0 flex-1">
                     <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
                       <CheckCircle size={12} weight="fill" />
@@ -190,14 +470,29 @@ export function AccountClient() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => signOut({ redirectUrl: "/" })}
-                  className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-[background-color,transform] duration-150 active:scale-[0.97] [@media(hover:hover)]:hover:bg-white/18"
-                >
-                  <SignOut size={15} weight="bold" />
-                  <span>Sign out</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPhotoSuccess(null);
+                      setPhotoError(null);
+                      setPhotoModalOpen(true);
+                    }}
+                    className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-[background-color,transform] duration-150 active:scale-[0.97] sm:flex-none [@media(hover:hover)]:hover:bg-white/18"
+                  >
+                    <PencilSimple size={14} weight="bold" />
+                    <span>Edit photo</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => signOut({ redirectUrl: "/" })}
+                    className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-full border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-white transition-[background-color,transform] duration-150 active:scale-[0.97] sm:flex-none [@media(hover:hover)]:hover:bg-white/18"
+                  >
+                    <SignOut size={15} weight="bold" />
+                    <span>Sign out</span>
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -238,15 +533,15 @@ export function AccountClient() {
               </Link>
             </div>
 
-            {/* Organized Pots */}
+            {/* Organized & Joined Pots */}
             <section className="rumi-surface min-w-0 p-4 sm:p-7">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="font-display text-base font-bold text-[#191C1F]">
-                    Pots you organized
+                    Your pots
                   </h2>
                   <p className="mt-0.5 text-xs text-[#656B72]">
-                    Manage shares, tokens, and refunds for your flat pots.
+                    Manage shares, tokens, and refunds for pots you organized or joined.
                   </p>
                 </div>
                 <Link
@@ -257,17 +552,201 @@ export function AccountClient() {
                 </Link>
               </div>
 
-              {convexConfigured && email ? (
-                <MemberOrganizedPots email={email} />
+              {convexConfigured && (email || userId) ? (
+                <MemberPotsList email={email} userId={userId ?? ""} />
               ) : (
                 <div className="rounded-2xl bg-[#F5F6F8] p-6 text-center text-xs text-[#656B72]">
-                  Connect Convex to sync your organized pots in real time.
+                  Connect Convex to sync your pots in real time.
                 </div>
               )}
             </section>
           </div>
         )}
       </div>
+
+      {/* Edit / Capture Profile Photo Modal */}
+      <AnimatePresence>
+        {photoModalOpen && isSignedIn && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-4 backdrop-blur-xs sm:items-center"
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !photoBusy) {
+                closePhotoModal();
+              }
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 20, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.98 }}
+              transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+              className="w-full max-w-md overflow-hidden rounded-[26px] bg-white p-5 shadow-2xl sm:p-6"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#191C1F]">
+                    Profile photo
+                  </h2>
+                  <p className="text-xs text-[#656B72]">
+                    Take a new photo or upload one from your device.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={photoBusy}
+                  onClick={closePhotoModal}
+                  aria-label="Close photo editor"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F5F6F8] text-[#191C1F] transition hover:bg-black/10 disabled:opacity-40"
+                >
+                  <X size={16} weight="bold" />
+                </button>
+              </div>
+
+              {photoError && (
+                <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FDECEC] px-3.5 py-2.5 text-xs font-medium text-[#B42318]">
+                  <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                  <span>{photoError}</span>
+                </div>
+              )}
+
+              {/* Preview / Live Camera Stage */}
+              <div className="mt-5 flex flex-col items-center">
+                {cameraActive ? (
+                  <div className="relative h-56 w-56 overflow-hidden rounded-full bg-[#191C1F] ring-4 ring-black/10">
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      muted
+                      className={`h-full w-full object-cover ${
+                        facingMode === "user" ? "-scale-x-100" : ""
+                      }`}
+                    />
+                  </div>
+                ) : capturedPreviewUrl ? (
+                  <div className="relative h-48 w-48 overflow-hidden rounded-full bg-[#F5F6F8] ring-4 ring-[#191C1F]/10">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={capturedPreviewUrl}
+                      alt="Captured preview"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex h-36 w-36 items-center justify-center overflow-hidden rounded-full bg-[#191C1F] font-display text-4xl font-bold text-white ring-4 ring-black/8">
+                    {showAvatarImage && profileImageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={profileImageUrl}
+                        alt={fullName}
+                        onError={() => setFailedImageUrl(profileImageUrl)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      initials
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Action Controls */}
+              <div className="mt-6 space-y-2.5">
+                {cameraActive ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCaptureSnapshot}
+                      className="rumi-pill-dark w-full px-5 py-3 text-sm"
+                    >
+                      <Camera size={17} weight="fill" />
+                      <span>Capture photo</span>
+                    </button>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void startLiveCamera(
+                            facingMode === "user" ? "environment" : "user",
+                          )
+                        }
+                        className="rumi-pill-outline px-4 py-2.5 text-xs"
+                      >
+                        <ArrowsClockwise size={14} weight="bold" />
+                        <span>Flip camera</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={stopCameraStream}
+                        className="rumi-pill-outline px-4 py-2.5 text-xs"
+                      >
+                        <span>Cancel</span>
+                      </button>
+                    </div>
+                  </>
+                ) : capturedFile ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => void uploadProfileFile(capturedFile)}
+                      className="rumi-pill-dark w-full px-5 py-3 text-sm"
+                    >
+                      <CheckCircle size={17} weight="fill" />
+                      <span>{photoBusy ? "Saving photo..." : "Use this photo"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => void startLiveCamera(facingMode)}
+                      className="rumi-pill-outline w-full px-5 py-2.5 text-xs"
+                    >
+                      <Camera size={14} weight="bold" />
+                      <span>Retake photo</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => void startLiveCamera("user")}
+                      className="rumi-pill-dark w-full px-5 py-3 text-sm"
+                    >
+                      <Camera size={17} weight="fill" />
+                      <span>{photoBusy ? "Uploading..." : "Take a photo"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={photoBusy}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="rumi-pill-outline w-full px-5 py-3 text-sm"
+                    >
+                      <UploadSimple size={17} weight="bold" />
+                      <span>Choose from device</span>
+                    </button>
+
+                    {user?.hasImage && (
+                      <button
+                        type="button"
+                        disabled={photoBusy}
+                        onClick={() => void handleRemovePhoto()}
+                        className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-full px-4 py-2 text-xs font-semibold text-[#B42318] transition hover:bg-[#FDECEC] disabled:opacity-40"
+                      >
+                        <Trash size={14} weight="bold" />
+                        <span>Remove current photo</span>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

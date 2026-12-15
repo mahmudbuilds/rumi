@@ -77,7 +77,7 @@ function StatusPill({ status }: { status: string }) {
 }
 
 function PotsLiveBoard() {
-  const { isSignedIn } = useAuth();
+  const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
   const pots = useQuery(api.pots.listRecent, { limit: 50 });
 
@@ -107,9 +107,14 @@ function PotsLiveBoard() {
     if (!pots) return [];
     const normalizedQuery = query.trim().toLowerCase();
 
-    return pots.filter(({ pot }) => {
+    return pots.filter(({ pot, participantUserIds }) => {
       if (scope === "mine") {
-        if (!userEmail || pot.creatorEmail.toLowerCase() !== userEmail) {
+        const isCreator =
+          (typeof userId === "string" && pot.creatorUserId === userId) ||
+          (Boolean(userEmail) && pot.creatorEmail.toLowerCase() === userEmail);
+        const isParticipant =
+          typeof userId === "string" && participantUserIds.includes(userId);
+        if (!isCreator && !isParticipant) {
           return false;
         }
       }
@@ -122,7 +127,7 @@ function PotsLiveBoard() {
       }
       return true;
     });
-  }, [pots, scope, category, status, query, userEmail]);
+  }, [pots, scope, category, status, query, userEmail, userId]);
 
   const hasActiveFilters =
     scope !== "all" || category !== "all" || status !== "all" || query.trim() !== "";
@@ -211,14 +216,14 @@ function PotsLiveBoard() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search pots or organizers..."
-              className="rumi-input min-h-[42px] py-2 pl-10 pr-9"
+              className="rumi-input min-h-[42px] py-2 pl-11 pr-10 [&::-webkit-search-cancel-button]:appearance-none"
             />
             {query && (
               <button
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setQuery("")}
-                className="absolute right-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[#656B72] hover:bg-black/5 hover:text-[#191C1F]"
+                className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-[#656B72] hover:bg-black/5 hover:text-[#191C1F]"
               >
                 <X size={13} weight="bold" />
               </button>
