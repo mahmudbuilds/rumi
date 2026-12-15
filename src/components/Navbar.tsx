@@ -10,8 +10,8 @@ const AUTH_ROUTES = ["/sign-in", "/sign-up", "/sso-callback"];
 
 const LANDING_NAV_LINKS = [
   { href: "/#pot-modes", label: "Features" },
-  { href: "/#pots", label: "Active Pots" },
   { href: "/#security", label: "Security" },
+  { href: "/pots", label: "Explore Pots" },
 ];
 
 const APP_NAV_LINKS = [

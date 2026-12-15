@@ -371,7 +371,7 @@ export function CustomSignUp() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="chidinma@student.oauife.edu.ng"
+                  placeholder="you@example.com"
                   className="rumi-input"
                 />
                 {errors?.fields?.emailAddress && (

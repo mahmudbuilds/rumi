@@ -91,7 +91,7 @@ function DashboardLiveData({
       return {
         myPots: [],
         otherPots: [],
-        metrics: { myPooled: 0, activeCount: 0, fulfilledCount: 0, totalCampus: 0 },
+        metrics: { myPooled: 0, activeCount: 0, fulfilledCount: 0, totalPots: 0 },
       };
     }
 
@@ -123,7 +123,7 @@ function DashboardLiveData({
         myPooled,
         activeCount,
         fulfilledCount,
-        totalCampus: pots.length,
+        totalPots: pots.length,
       },
     };
   }, [pots, email]);
@@ -149,19 +149,19 @@ function DashboardLiveData({
         />
 
         <div className="relative z-10 flex flex-col justify-between gap-6 md:flex-row md:items-end">
-          <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white/85">
-              <ShieldCheck size={13} weight="fill" className="text-emerald-400" />
-              <span>Welcome back, {firstName}</span>
+          <div className="min-w-0">
+            <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white/85">
+              <ShieldCheck size={13} weight="fill" className="shrink-0 text-emerald-400" />
+              <span className="truncate">Welcome back, {firstName}</span>
             </div>
             <div className="mt-4 text-xs font-medium text-white/60">
-              {myPots.length > 0 ? "Total pooled in your pots" : "Total pooled across campus pots"}
+              {myPots.length > 0 ? "Total pooled in your pots" : "Total pooled across all pots"}
             </div>
-            <div className="font-display tabular-nums mt-1 text-4xl font-bold tracking-[-0.04em] text-white sm:text-5xl">
+            <div className="font-display tabular-nums mt-1 break-words text-[34px] font-bold leading-tight tracking-[-0.04em] text-white sm:text-5xl">
               {pots ? formatNgn(metrics.myPooled) : "—"}
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center gap-4 text-xs text-white/70">
+            <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-white/70">
               <span>
                 <strong className="font-semibold text-white">
                   {pots ? metrics.activeCount : "—"}
@@ -178,9 +178,9 @@ function DashboardLiveData({
               <span aria-hidden="true">·</span>
               <span>
                 <strong className="font-semibold text-white">
-                  {pots ? metrics.totalCampus : "—"}
+                  {pots ? metrics.totalPots : "—"}
                 </strong>{" "}
-                total campus pots
+                total pots
               </span>
             </div>
           </div>
@@ -215,7 +215,7 @@ function DashboardLiveData({
           </Link>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4">
           {[
             {
               href: "/create?category=electricity",
@@ -227,7 +227,7 @@ function DashboardLiveData({
             {
               href: "/create?category=data",
               title: "Shared Wi-Fi",
-              sub: "Hostel MiFi bundle",
+              sub: "Shared MiFi bundle",
               icon: WifiHigh,
               iconClass: "bg-[#FFF5DF] text-[#9A5B00]",
             },
@@ -244,15 +244,15 @@ function DashboardLiveData({
               <Link
                 key={item.title}
                 href={item.href}
-                className="rumi-surface flex flex-col justify-between p-4 transition-[transform,border-color] duration-200 ease-[var(--rumi-ease)] active:scale-[0.97] sm:p-5 [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-black/20"
+                className="rumi-surface flex min-w-0 flex-col justify-between p-3 transition-[transform,border-color] duration-200 ease-[var(--rumi-ease)] active:scale-[0.97] sm:p-5 [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-black/20"
               >
                 <span
-                  className={`flex h-10 w-10 items-center justify-center rounded-2xl ${item.iconClass}`}
+                  className={`flex h-9 w-9 items-center justify-center rounded-2xl sm:h-10 sm:w-10 ${item.iconClass}`}
                 >
                   <Icon size={20} weight="fill" />
                 </span>
-                <div className="mt-3.5">
-                  <div className="font-display text-xs font-bold text-[#191C1F] sm:text-sm">
+                <div className="mt-3 min-w-0 sm:mt-3.5">
+                  <div className="font-display break-words text-xs font-bold leading-tight text-[#191C1F] sm:text-sm">
                     {item.title}
                   </div>
                   <div className="mt-0.5 hidden text-xs text-[#656B72] sm:block">
@@ -311,7 +311,7 @@ function DashboardLiveData({
             </Link>
           </div>
         ) : (
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {myPots.map(({ pot, paidCount, totalContributors }) => {
               const pct = Math.min(
                 100,
@@ -320,27 +320,27 @@ function DashboardLiveData({
               return (
                 <div
                   key={pot._id}
-                  className="rumi-surface flex flex-col justify-between p-5 sm:p-6"
+                  className="rumi-surface flex min-w-0 flex-col justify-between p-5 sm:p-6"
                 >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <CategoryPill category={pot.category} />
                       <StatusPill status={pot.status} />
                     </div>
                     <Link
                       href={`/pot/${pot.slug}`}
-                      className="font-display mt-3.5 block text-lg font-bold tracking-[-0.02em] text-[#191C1F] hover:underline"
+                      className="font-display mt-3.5 block break-words text-lg font-bold tracking-[-0.02em] text-[#191C1F] hover:underline"
                     >
                       {pot.title}
                     </Link>
                     <p className="mt-0.5 text-xs text-[#656B72]">
-                      {pot.hostelOrArea} · {formatRelativeTime(pot.createdAt)}
+                      {formatRelativeTime(pot.createdAt)}
                     </p>
                   </div>
 
                   <div className="mt-5">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <div>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                      <div className="min-w-0">
                         <span className="font-display tabular-nums text-xl font-bold text-[#191C1F]">
                           {formatNgn(pot.collectedAmount)}
                         </span>
@@ -348,7 +348,7 @@ function DashboardLiveData({
                           / {formatNgn(pot.targetAmount)}
                         </span>
                       </div>
-                      <span className="font-mono text-xs font-semibold text-[#191C1F]">
+                      <span className="shrink-0 font-mono text-xs font-semibold text-[#191C1F]">
                         {paidCount}/{totalContributors} paid
                       </span>
                     </div>
@@ -397,16 +397,16 @@ function DashboardLiveData({
         )}
       </section>
 
-      {/* Active Campus Pots & Recent Activity */}
-      <div className="grid gap-5 lg:grid-cols-12">
-        <section className="rumi-surface p-5 sm:p-6 lg:col-span-7">
+      {/* Other Active Pots & Recent Activity */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <section className="rumi-surface min-w-0 p-4 sm:p-6 lg:col-span-7">
           <div className="mb-4 flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-bold text-[#191C1F]">
-              Active campus pots
+              Other active pots
             </h2>
             <Link
               href="/pots"
-              className="text-xs font-semibold text-[#0075EB] hover:underline"
+              className="shrink-0 text-xs font-semibold text-[#0075EB] hover:underline"
             >
               Explore all
             </Link>
@@ -420,7 +420,7 @@ function DashboardLiveData({
             </div>
           ) : otherPots.length === 0 ? (
             <div className="rounded-2xl bg-[#F5F6F8] p-5 text-center text-xs text-[#656B72]">
-              No other campus pots right now.
+              No other active pots right now.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -428,26 +428,26 @@ function DashboardLiveData({
                 <Link
                   key={pot._id}
                   href={`/pot/${pot.slug}`}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-black/[0.05] bg-[#F5F6F8] p-3.5 transition-[border-color,background-color,transform] duration-150 active:scale-[0.985] [@media(hover:hover)]:hover:border-black/20 [@media(hover:hover)]:hover:bg-white"
+                  className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-black/[0.05] bg-[#F5F6F8] p-3.5 transition-[border-color,background-color,transform] duration-150 active:scale-[0.985] [@media(hover:hover)]:hover:border-black/20 [@media(hover:hover)]:hover:bg-white"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <div className="truncate font-display text-sm font-bold text-[#191C1F]">
                       {pot.title}
                     </div>
                     <div className="mt-0.5 truncate text-xs text-[#656B72]">
-                      {pot.hostelOrArea} · {paidCount}/{totalContributors} paid
+                      {paidCount}/{totalContributors} paid
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2.5">
+                  <div className="flex shrink-0 items-center gap-2">
                     <div className="text-right">
                       <div className="font-display tabular-nums text-sm font-bold text-[#191C1F]">
                         {formatNgn(pot.collectedAmount)}
                       </div>
-                      <div className="text-[10.5px] capitalize text-[#656B72]">
+                      <div className="text-[10.5px] text-[#656B72]">
                         of {formatNgn(pot.targetAmount)}
                       </div>
                     </div>
-                    <ArrowRight size={14} weight="bold" className="text-[#656B72]" />
+                    <ArrowRight size={14} weight="bold" className="hidden text-[#656B72] min-[380px]:block" />
                   </div>
                 </Link>
               ))}
@@ -455,7 +455,7 @@ function DashboardLiveData({
           )}
         </section>
 
-        <section className="rumi-surface p-5 sm:p-6 lg:col-span-5">
+        <section className="rumi-surface min-w-0 p-4 sm:p-6 lg:col-span-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-bold text-[#191C1F]">
               Recent activity
@@ -481,7 +481,7 @@ function DashboardLiveData({
               {recentAudit.map((entry) => (
                 <div
                   key={entry._id}
-                  className="flex items-start gap-2.5 rounded-2xl bg-[#F5F6F8] px-3.5 py-3 text-xs"
+                  className="flex min-w-0 items-start gap-2.5 rounded-2xl bg-[#F5F6F8] px-3.5 py-3 text-xs"
                 >
                   <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-[#191C1F]">
                     {entry.status === "success" ? (
@@ -495,7 +495,7 @@ function DashboardLiveData({
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="leading-snug text-[#191C1F]">{entry.summary}</p>
+                    <p className="break-words leading-snug text-[#191C1F] [overflow-wrap:anywhere]">{entry.summary}</p>
                     <div className="mt-0.5 text-[11px] text-[#656B72]">
                       {formatRelativeTime(entry.createdAt)}
                     </div>

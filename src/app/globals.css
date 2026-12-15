@@ -66,6 +66,8 @@ textarea {
 }
 
 .rumi-surface {
+  min-width: 0;
+  max-width: 100%;
   background-color: #ffffff;
   border: 1px solid var(--rumi-border);
   border-radius: 20px;
@@ -99,6 +101,7 @@ textarea {
 
 .rumi-pill-dark {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
@@ -132,6 +135,7 @@ textarea {
 
 .rumi-pill-light {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
@@ -165,6 +169,7 @@ textarea {
 
 .rumi-pill-outline {
   display: inline-flex;
+  max-width: 100%;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;

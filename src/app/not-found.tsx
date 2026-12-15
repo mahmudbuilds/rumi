@@ -19,7 +19,7 @@ export default function NotFound() {
             href="/pots"
             className="rumi-pill-dark w-full px-6 py-3 text-sm sm:w-auto"
           >
-            <span>Browse Campus Pots</span>
+            <span>Browse Pots</span>
           </Link>
           <Link
             href="/"

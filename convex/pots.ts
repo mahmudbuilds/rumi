@@ -60,7 +60,7 @@ const potDocValidator = v.object({
   _creationTime: v.number(),
   slug: v.string(),
   title: v.string(),
-  hostelOrArea: v.string(),
+  hostelOrArea: v.optional(v.string()),
   category: potCategoryValidator,
   creatorName: v.string(),
   creatorEmail: v.string(),
@@ -189,7 +189,7 @@ export const createPot = mutation({
   args: {
     slug: v.string(),
     title: v.string(),
-    hostelOrArea: v.string(),
+    hostelOrArea: v.optional(v.string()),
     category: potCategoryValidator,
     creatorName: v.string(),
     creatorEmail: v.string(),
@@ -222,7 +222,7 @@ export const createPot = mutation({
     const potId = await ctx.db.insert("pots", {
       slug: args.slug,
       title: args.title,
-      hostelOrArea: args.hostelOrArea,
+      ...(args.hostelOrArea ? { hostelOrArea: args.hostelOrArea } : {}),
       category: args.category,
       creatorName: args.creatorName,
       creatorEmail: args.creatorEmail,
@@ -445,172 +445,5 @@ export const finalizePotRefunded = mutation({
       collectedAmount: 0,
     });
     return null;
-  },
-});
-
-/**
- * Seeds two realistic OAU campus pots if the database is empty so judges
- * can immediately explore Rumi during testing.
- */
-export const seedOauDemoPots = mutation({
-  args: {},
-  returns: v.object({
-    seeded: v.boolean(),
-    count: v.number(),
-  }),
-  handler: async (ctx) => {
-    const existing = await ctx.db
-      .query("pots")
-      .withIndex("by_createdAt")
-      .take(1);
-    if (existing.length > 0) {
-      return { seeded: false, count: 0 };
-    }
-
-    const now = Date.now();
-
-    // Demo Pot 1: Active IBEDC Electricity Pot (1 of 3 already paid -> ready to finish!)
-    const pot1Id = await ctx.db.insert("pots", {
-      slug: "mayfair-flat-4b-ibedc",
-      title: "Mayfair Flat 4B — December IBEDC Units",
-      hostelOrArea: "Mayfair, Ile-Ife",
-      category: "electricity",
-      creatorName: "Tunde Adeyemi",
-      creatorEmail: "tunde.adeyemi@student.oauife.edu.ng",
-      targetAmount: 12000,
-      collectedAmount: 4000,
-      currency: "NGN",
-      status: "collecting",
-      splitMode: "equal",
-      electricityDetails: {
-        serviceId: "IBEDC-PREPAID",
-        providerName: "IBEDC Prepaid (Ibadan Disco)",
-        meterNumber: "45081927364",
-        meterType: "prepaid",
-        customerName: "ADEYEMI TUNDE OLUWASEUN",
-        customerAddress: "Block 4B, Mayfair Gardens, Ile-Ife",
-        minimumAmount: 1000,
-      },
-      createdAt: now - 3600_000 * 3,
-    });
-
-    await ctx.db.insert("contributions", {
-      potId: pot1Id,
-      potSlug: "mayfair-flat-4b-ibedc",
-      roommateName: "Tunde Adeyemi",
-      roommateEmail: "tunde.adeyemi@student.oauife.edu.ng",
-      roommatePhone: "08031234567",
-      expectedAmount: 4000,
-      paidAmount: 4000,
-      status: "paid",
-      transactionReference: "RUMI-DEMO-IBEDC-0001A",
-      novacChannel: "card",
-      novacDomain: "test",
-      paidAt: now - 3600_000 * 2,
-    });
-
-    await ctx.db.insert("contributions", {
-      potId: pot1Id,
-      potSlug: "mayfair-flat-4b-ibedc",
-      roommateName: "Chidinma Okafor",
-      roommateEmail: "chidinma.okafor@student.oauife.edu.ng",
-      roommatePhone: "08142345678",
-      expectedAmount: 4000,
-      paidAmount: 0,
-      status: "unpaid",
-    });
-
-    await ctx.db.insert("contributions", {
-      potId: pot1Id,
-      potSlug: "mayfair-flat-4b-ibedc",
-      roommateName: "Seyi Ogunleye",
-      roommateEmail: "seyi.ogunleye@student.oauife.edu.ng",
-      roommatePhone: "09053456789",
-      expectedAmount: 4000,
-      paidAmount: 0,
-      status: "unpaid",
-    });
-
-    // Demo Pot 2: Fulfilled Shared MiFi Data Pot
-    const pot2Id = await ctx.db.insert("pots", {
-      slug: "moremi-room-214-mifi",
-      title: "Moremi Hall Room 214 — Exam Week MiFi Data",
-      hostelOrArea: "Moremi Hall, OAU Campus",
-      category: "data",
-      creatorName: "Aisha Ibrahim",
-      creatorEmail: "aisha.ibrahim@student.oauife.edu.ng",
-      targetAmount: 10000,
-      collectedAmount: 10000,
-      currency: "NGN",
-      status: "fulfilled",
-      splitMode: "equal",
-      dataDetails: {
-        serviceId: "D04D",
-        providerName: "MTN Data",
-        productId: "MTN-40GB-30D",
-        planName: "40GB Monthly Router Plan",
-        phoneNumber: "08067890123",
-      },
-      fulfillment: {
-        reference: "DAT-MOREMI-20261214-88A1",
-        status: "successful",
-        providerMessage: "40GB Monthly Router Plan delivered to 08067890123",
-        completedAt: now - 3600_000 * 5,
-        mode: "sandbox_simulated",
-      },
-      createdAt: now - 3600_000 * 8,
-    });
-
-    await ctx.db.insert("contributions", {
-      potId: pot2Id,
-      potSlug: "moremi-room-214-mifi",
-      roommateName: "Aisha Ibrahim",
-      roommateEmail: "aisha.ibrahim@student.oauife.edu.ng",
-      expectedAmount: 5000,
-      paidAmount: 5000,
-      status: "paid",
-      transactionReference: "RUMI-DEMO-DATA-0001A",
-      novacChannel: "opay",
-      novacDomain: "test",
-      paidAt: now - 3600_000 * 6,
-    });
-
-    await ctx.db.insert("contributions", {
-      potId: pot2Id,
-      potSlug: "moremi-room-214-mifi",
-      roommateName: "Damilola Balogun",
-      roommateEmail: "damilola.balogun@student.oauife.edu.ng",
-      expectedAmount: 5000,
-      paidAmount: 5000,
-      status: "paid",
-      transactionReference: "RUMI-DEMO-DATA-0002B",
-      novacChannel: "banktransfer",
-      novacDomain: "test",
-      paidAt: now - 3600_000 * 5,
-    });
-
-    await ctx.db.insert("novacAuditLogs", {
-      potId: pot1Id,
-      potSlug: "mayfair-flat-4b-ibedc",
-      eventType: "meter_validated",
-      endpoint: "POST /api/v1/BillsPayment/validatemeternumber",
-      reference: "45081927364",
-      status: "success",
-      summary: "Validated IBEDC Prepaid meter for ADEYEMI TUNDE OLUWASEUN",
-      createdAt: now - 3600_000 * 3,
-    });
-
-    await ctx.db.insert("novacAuditLogs", {
-      potId: pot1Id,
-      potSlug: "mayfair-flat-4b-ibedc",
-      eventType: "checkout_verified",
-      endpoint: "GET /api/v1/checkout/RUMI-DEMO-IBEDC-0001A/verify",
-      reference: "RUMI-DEMO-IBEDC-0001A",
-      status: "success",
-      summary: "Verified NGN 4,000 share from Tunde Adeyemi via card",
-      createdAt: now - 3600_000 * 2,
-    });
-
-    return { seeded: true, count: 2 };
   },
 });

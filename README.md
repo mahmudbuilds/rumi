@@ -2,7 +2,7 @@
 
 **Split flat bills without chasing transfer screenshots.**
 
-`rumi` is a consumer fintech web app built for shared campus and off-campus living. Create a shared pot for prepaid electricity, shared MiFi/router data, or house rent & vendor bills, share one link in your flat group chat, and watch payments clear in real time. The second the pot hits **100%**, `rumi` automatically buys the electricity token, tops up the router SIM, or disburses the verified bank payout.
+`rumi` is a consumer fintech web app built for shared living across Nigeria — flatmates, roommates, and anyone splitting household bills. Create a shared pot for prepaid electricity, shared MiFi/router data, or house rent & vendor bills, share one link in your flat group chat, and watch payments clear in real time. The second the pot hits **100%**, `rumi` automatically buys the electricity token, tops up the router SIM, or disburses the verified bank payout.
 
 ---
 

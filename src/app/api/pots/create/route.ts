@@ -6,7 +6,7 @@ import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 interface CreatePotRequestBody {
   title: string;
-  hostelOrArea: string;
+  hostelOrArea?: string;
   category: "electricity" | "data" | "payout";
   creatorName: string;
   creatorEmail: string;
@@ -78,9 +78,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!body.title?.trim() || !body.hostelOrArea?.trim()) {
+    if (!body.title?.trim()) {
       return NextResponse.json(
-        { error: "Pot title and hostel/area are required." },
+        { error: "Pot title is required." },
         { status: 400 },
       );
     }
@@ -171,7 +171,9 @@ export async function POST(req: NextRequest) {
     const created = await fetchMutation(api.pots.createPot, {
       slug,
       title: body.title.trim(),
-      hostelOrArea: body.hostelOrArea.trim(),
+      ...(body.hostelOrArea?.trim()
+        ? { hostelOrArea: body.hostelOrArea.trim() }
+        : {}),
       category: body.category,
       creatorName,
       creatorEmail,

@@ -71,7 +71,9 @@ function AuditEventLogStream() {
               <div className="break-all font-mono text-xs font-semibold text-[#191C1F]">
                 {entry.endpoint}
               </div>
-              <p className="mt-1 text-xs text-[#525860]">{entry.summary}</p>
+              <p className="mt-1 break-words text-xs text-[#525860] [overflow-wrap:anywhere]">
+                {entry.summary}
+              </p>
               {entry.reference && (
                 <div className="mt-1.5 break-all font-mono text-[11px] text-[#656B72]">
                   REF:{" "}

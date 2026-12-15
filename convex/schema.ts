@@ -41,7 +41,7 @@ export default defineSchema({
   pots: defineTable({
     slug: v.string(),
     title: v.string(),
-    hostelOrArea: v.string(),
+    hostelOrArea: v.optional(v.string()),
     category: potCategoryValidator,
     creatorName: v.string(),
     creatorEmail: v.string(),

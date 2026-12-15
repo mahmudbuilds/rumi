@@ -32,8 +32,8 @@ export function splitFirstAndLastName(fullName: string): {
   lastName: string;
 } {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return { firstName: "Rumi", lastName: "Student" };
-  if (parts.length === 1) return { firstName: parts[0], lastName: "OAU" };
+  if (parts.length === 0) return { firstName: "Rumi", lastName: "Member" };
+  if (parts.length === 1) return { firstName: parts[0], lastName: "Member" };
   return {
     firstName: parts[0],
     lastName: parts.slice(1).join(" "),

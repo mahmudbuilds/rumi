@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isNovacConfigured, novac } from "@/lib/novac";
 
 const FALLBACK_ELECTRICITY = [
-  { name: "IBEDC Prepaid (Ibadan / Ile-Ife / OAU)", code: "IBEDC-PREPAID" },
+  { name: "IBEDC Prepaid (Ibadan Electric)", code: "IBEDC-PREPAID" },
   { name: "EKEDC Prepaid (Eko Electric)", code: "EKEDC-PREPAID" },
   { name: "IKEDC Prepaid (Ikeja Electric)", code: "IKEDC-PREPAID" },
   { name: "AEDC Prepaid (Abuja Electric)", code: "AEDC-PREPAID" },
@@ -17,7 +17,7 @@ const FALLBACK_DATA_PROVIDERS = [
 ];
 
 const FALLBACK_DATA_PLANS = [
-  { amount: 2500, databundle: "6GB Monthly Hostel Plan", productId: "MTN-6GB-30D", validity: "30 Days" },
+  { amount: 2500, databundle: "6GB Monthly Plan", productId: "MTN-6GB-30D", validity: "30 Days" },
   { amount: 5000, databundle: "15GB Router Plan", productId: "MTN-15GB-30D", validity: "30 Days" },
   { amount: 10000, databundle: "40GB Shared MiFi Plan", productId: "MTN-40GB-30D", validity: "30 Days" },
   { amount: 15000, databundle: "75GB Flatmate Bundle", productId: "MTN-75GB-30D", validity: "30 Days" },
@@ -91,7 +91,7 @@ export async function GET(req: NextRequest) {
           return NextResponse.json({ source: "novac_live", data: providers });
         }
       } catch {
-        // Fall through to curated OAU provider catalog
+        // Fall through to curated provider catalog
       }
     }
     return NextResponse.json({

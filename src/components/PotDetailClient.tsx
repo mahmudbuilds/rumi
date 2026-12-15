@@ -348,10 +348,9 @@ function PotDetailContent({ slug }: { slug: string }) {
                 >
                   {pot.status}
                 </span>
-                <span className="text-xs text-white/60">{pot.hostelOrArea}</span>
               </div>
 
-              <h1 className="font-display mt-3.5 text-2xl font-bold leading-tight tracking-[-0.03em] text-white sm:mt-4 sm:text-4xl">
+              <h1 className="font-display mt-3.5 break-words text-2xl font-bold leading-tight tracking-[-0.03em] text-white sm:mt-4 sm:text-4xl">
                 {pot.title}
               </h1>
               <p className="mt-1 text-xs text-white/60">
@@ -408,22 +407,22 @@ function PotDetailContent({ slug }: { slug: string }) {
 
             {pot.electricityDetails && (
               <div className="grid gap-3 text-xs sm:grid-cols-3">
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Provider</div>
-                  <div className="mt-0.5 font-semibold text-white">
+                  <div className="mt-0.5 break-words font-semibold text-white">
                     {pot.electricityDetails.providerName}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Meter Number</div>
                   <div className="mt-0.5 break-all font-mono font-semibold text-white">
                     {pot.electricityDetails.meterNumber} (
                     {pot.electricityDetails.meterType})
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Meter Holder</div>
-                  <div className="mt-0.5 font-semibold text-white">
+                  <div className="mt-0.5 break-words font-semibold text-white">
                     {pot.electricityDetails.customerName}
                   </div>
                 </div>
@@ -432,21 +431,21 @@ function PotDetailContent({ slug }: { slug: string }) {
 
             {pot.dataDetails && (
               <div className="grid gap-3 text-xs sm:grid-cols-3">
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Network</div>
-                  <div className="mt-0.5 font-semibold text-white">
+                  <div className="mt-0.5 break-words font-semibold text-white">
                     {pot.dataDetails.providerName}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Bundle Plan</div>
-                  <div className="mt-0.5 font-semibold text-white">
+                  <div className="mt-0.5 break-words font-semibold text-white">
                     {pot.dataDetails.planName}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Router / SIM Number</div>
-                  <div className="mt-0.5 font-mono font-semibold text-white">
+                  <div className="mt-0.5 break-all font-mono font-semibold text-white">
                     {pot.dataDetails.phoneNumber}
                   </div>
                 </div>
@@ -455,21 +454,21 @@ function PotDetailContent({ slug }: { slug: string }) {
 
             {pot.payoutDetails && (
               <div className="grid gap-3 text-xs sm:grid-cols-3">
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Recipient Bank</div>
-                  <div className="mt-0.5 font-semibold text-white">
+                  <div className="mt-0.5 break-words font-semibold text-white">
                     {pot.payoutDetails.bankName}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Account Number</div>
-                  <div className="mt-0.5 font-mono font-semibold text-white">
+                  <div className="mt-0.5 break-all font-mono font-semibold text-white">
                     {pot.payoutDetails.accountNumber}
                   </div>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="text-white/50">Verified Account Name</div>
-                  <div className="mt-0.5 font-semibold text-white">
+                  <div className="mt-0.5 break-words font-semibold text-white">
                     {pot.payoutDetails.accountName}
                   </div>
                 </div>
@@ -526,7 +525,7 @@ function PotDetailContent({ slug }: { slug: string }) {
             )}
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0B7A43]">
-              <span>{pot.fulfillment.providerMessage}</span>
+              <span className="min-w-0 break-words">{pot.fulfillment.providerMessage}</span>
               <span className="break-all font-mono text-[11px]">
                 REF: {pot.fulfillment.reference}
               </span>
@@ -538,11 +537,11 @@ function PotDetailContent({ slug }: { slug: string }) {
         {!isSignedIn && pot.status === "collecting" && (
           <section className="mt-5 rounded-[22px] border border-[#0075EB]/20 bg-[#E8F3FF] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6">
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-              <div className="flex items-start gap-3">
+              <div className="flex min-w-0 items-start gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#191C1F] text-white">
                   <LockKey size={18} weight="fill" />
                 </span>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-display text-sm font-bold text-[#191C1F] sm:text-base">
                     Account required to contribute
                   </h2>
@@ -574,7 +573,7 @@ function PotDetailContent({ slug }: { slug: string }) {
         {/* Roommate Contributions Ledger */}
         <section className="rumi-surface mt-5 overflow-hidden sm:mt-6">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-5 py-4 sm:px-6 sm:py-5">
-            <div>
+            <div className="min-w-0">
               <h2 className="font-display text-base font-bold text-[#191C1F]">
                 Roommate Shares
               </h2>
@@ -584,7 +583,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                   : "Sign in to your rumi account to pay your share."}
               </p>
             </div>
-            <span className="rounded-full bg-[#F5F6F8] px-3 py-1 font-mono text-xs font-semibold text-[#191C1F]">
+            <span className="shrink-0 rounded-full bg-[#F5F6F8] px-3 py-1 font-mono text-xs font-semibold text-[#191C1F]">
               {paidCount}/{contributions.length} paid
             </span>
           </div>
@@ -604,7 +603,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-display text-sm font-bold text-[#191C1F]">
+                      <span className="break-words font-display text-sm font-bold text-[#191C1F]">
                         {c.roommateName}
                       </span>
                       {isCurrentUserRow && (
@@ -698,8 +697,8 @@ function PotDetailContent({ slug }: { slug: string }) {
         </section>
 
         {/* Secondary Row: Virtual Account & Refund Controls */}
-        <div className="mt-5 grid gap-4 sm:mt-6 sm:gap-5 md:grid-cols-2">
-          <div className="rumi-surface p-5 sm:p-6">
+        <div className="mt-5 grid grid-cols-1 gap-4 sm:mt-6 sm:gap-5 md:grid-cols-2">
+          <div className="rumi-surface min-w-0 p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-[#191C1F]">
                 Direct Bank Transfer
@@ -725,11 +724,11 @@ function PotDetailContent({ slug }: { slug: string }) {
               </div>
             ) : pot.virtualAccount ? (
               <div className="mt-4 rounded-2xl bg-[#F5F6F8] p-4">
-                <div className="text-xs text-[#656B72]">
+                <div className="break-words text-xs text-[#656B72]">
                   {pot.virtualAccount.bankName}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono text-lg font-bold text-[#191C1F] sm:text-xl">
+                  <span className="break-all font-mono text-lg font-bold text-[#191C1F] sm:text-xl">
                     {pot.virtualAccount.accountNumber}
                   </span>
                   <button
@@ -737,7 +736,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                     onClick={() =>
                       copyText("va", pot.virtualAccount?.accountNumber ?? "")
                     }
-                    className="rumi-pill-outline min-h-[36px] px-3 py-1.5 text-xs"
+                    className="rumi-pill-outline min-h-[36px] shrink-0 px-3 py-1.5 text-xs"
                   >
                     {copiedLabel === "va" ? (
                       <Check size={13} weight="bold" className="text-[#0B7A43]" />
@@ -747,7 +746,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                     <span>{copiedLabel === "va" ? "Copied" : "Copy"}</span>
                   </button>
                 </div>
-                <div className="mt-1 text-xs text-[#656B72]">
+                <div className="mt-1 break-words text-xs text-[#656B72]">
                   {pot.virtualAccount.accountName}
                 </div>
               </div>
@@ -762,7 +761,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                   type="button"
                   disabled={creatingVa || pot.status !== "collecting"}
                   onClick={handleCreateVirtualAccount}
-                  className="rumi-pill-outline mt-4 w-full px-5 py-2.5 text-xs disabled:opacity-40 sm:w-auto"
+                  className="rumi-pill-outline mt-4 w-full whitespace-normal px-5 py-2.5 text-center text-xs disabled:opacity-40 sm:w-auto"
                 >
                   {creatingVa
                     ? "Provisioning Account..."
@@ -772,7 +771,7 @@ function PotDetailContent({ slug }: { slug: string }) {
             )}
           </div>
 
-          <div className="rumi-surface p-5 sm:p-6">
+          <div className="rumi-surface min-w-0 p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-[#191C1F]">
                 Group Safety &amp; Refunds
@@ -795,7 +794,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                 <span>Sign in as organizer</span>
               </Link>
             ) : !isOrganizer ? (
-              <p className="mt-3 rounded-xl bg-[#F5F6F8] px-3.5 py-2.5 text-[11px] text-[#656B72]">
+              <p className="mt-3 break-words rounded-xl bg-[#F5F6F8] px-3.5 py-2.5 text-[11px] text-[#656B72]">
                 Only pot organizer{" "}
                 <span className="font-semibold text-[#191C1F]">
                   {pot.creatorName}
@@ -811,7 +810,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                     setConfirmRefund(false);
                     void handleCancelAndRefund();
                   }}
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#B42318] px-5 py-2.5 font-display text-xs font-semibold text-white transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none"
+                  className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#B42318] px-5 py-2.5 text-center font-display text-xs font-semibold text-white transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none"
                 >
                   {refunding ? "Processing Refunds..." : "Confirm Refund All"}
                 </button>
@@ -829,7 +828,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                 type="button"
                 disabled={refunding || pot.status !== "collecting"}
                 onClick={() => setConfirmRefund(true)}
-                className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 font-display text-xs font-semibold text-[#B42318] transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:w-auto [@media(hover:hover)]:hover:bg-[#FAD4D4]"
+                className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 text-center font-display text-xs font-semibold text-[#B42318] transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:w-auto [@media(hover:hover)]:hover:bg-[#FAD4D4]"
               >
                 {refunding
                   ? "Processing Refunds..."
@@ -841,12 +840,12 @@ function PotDetailContent({ slug }: { slug: string }) {
 
         {/* Pot Activity History */}
         {potLogs && potLogs.length > 0 && (
-          <section className="rumi-surface mt-5 p-5 sm:mt-6 sm:p-6">
-            <div className="mb-4 flex items-center justify-between">
+          <section className="rumi-surface mt-5 min-w-0 p-5 sm:mt-6 sm:p-6">
+            <div className="mb-4 flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-[#191C1F]">
                 Pot Activity
               </h3>
-              <span className="text-xs text-[#656B72]">
+              <span className="shrink-0 text-xs text-[#656B72]">
                 {potLogs.length} updates
               </span>
             </div>
@@ -856,8 +855,10 @@ function PotDetailContent({ slug }: { slug: string }) {
                   key={log._id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F6F8] px-4 py-3 text-xs"
                 >
-                  <span className="text-[#191C1F]">{log.summary}</span>
-                  <span className="text-[11px] text-[#656B72]">
+                  <span className="min-w-0 break-words text-[#191C1F] [overflow-wrap:anywhere]">
+                    {log.summary}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[#656B72]">
                     {formatRelativeTime(log.createdAt)}
                   </span>
                 </div>

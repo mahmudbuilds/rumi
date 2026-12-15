@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
             source: "novac_live",
             detail: {
               name: detail.name,
-              address: detail.address || "Ile-Ife, Osun State",
+              address: detail.address || "Nigeria",
               meterNumber: detail.meterNumber || meterNumber,
               minimumAmount: detail.minimumAmount ?? 1000,
             },
@@ -88,10 +88,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Deterministic sandbox preview so students/judges can test meter flow before IP whitelist
+    // Deterministic sandbox preview so users can test meter flow before IP whitelist
     const sandboxDetail = {
-      name: `OAU HOSTEL / FLAT METER (${meterNumber.slice(-4)})`,
-      address: "Mayfair / Campus Environs, Ile-Ife, Osun State",
+      name: `VERIFIED METER HOLDER (${meterNumber.slice(-4)})`,
+      address: "Nigeria",
       meterNumber,
       minimumAmount: 1000,
     };

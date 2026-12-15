@@ -117,7 +117,7 @@ function PotsLiveBoard() {
       if (status !== "all" && pot.status !== status) return false;
       if (normalizedQuery) {
         const haystack =
-          `${pot.title} ${pot.hostelOrArea} ${pot.creatorName} ${pot.slug}`.toLowerCase();
+          `${pot.title} ${pot.creatorName} ${pot.slug}`.toLowerCase();
         if (!haystack.includes(normalizedQuery)) return false;
       }
       return true;
@@ -131,27 +131,27 @@ function PotsLiveBoard() {
     <>
       {/* Summary Metrics Strip */}
       <div className="mt-6 grid grid-cols-3 gap-2.5 sm:mt-8 sm:gap-4">
-        <div className="rumi-surface p-4 sm:p-5">
-          <div className="text-[11px] font-medium text-[#656B72] sm:text-xs">
+        <div className="rumi-surface min-w-0 p-3.5 sm:p-5">
+          <div className="truncate text-[11px] font-medium text-[#656B72] sm:text-xs">
             Live Pots
           </div>
-          <div className="font-display tabular-nums mt-1 text-xl font-bold tracking-[-0.03em] text-[#191C1F] sm:text-3xl">
+          <div className="font-display tabular-nums mt-1 truncate text-lg font-bold tracking-[-0.03em] text-[#191C1F] sm:text-3xl">
             {pots ? stats.collecting : "—"}
           </div>
         </div>
-        <div className="rumi-surface p-4 sm:p-5">
-          <div className="text-[11px] font-medium text-[#656B72] sm:text-xs">
+        <div className="rumi-surface min-w-0 p-3.5 sm:p-5">
+          <div className="truncate text-[11px] font-medium text-[#656B72] sm:text-xs">
             Total Pooled
           </div>
-          <div className="font-display tabular-nums mt-1 truncate text-xl font-bold tracking-[-0.03em] text-[#191C1F] sm:text-3xl">
+          <div className="font-display tabular-nums mt-1 truncate text-lg font-bold tracking-[-0.03em] text-[#191C1F] sm:text-3xl">
             {pots ? formatNgn(stats.pooled) : "—"}
           </div>
         </div>
-        <div className="rumi-surface p-4 sm:p-5">
-          <div className="text-[11px] font-medium text-[#656B72] sm:text-xs">
+        <div className="rumi-surface min-w-0 p-3.5 sm:p-5">
+          <div className="truncate text-[11px] font-medium text-[#656B72] sm:text-xs">
             Auto-Settled
           </div>
-          <div className="font-display tabular-nums mt-1 text-xl font-bold tracking-[-0.03em] text-[#0B7A43] sm:text-3xl">
+          <div className="font-display tabular-nums mt-1 truncate text-lg font-bold tracking-[-0.03em] text-[#0B7A43] sm:text-3xl">
             {pots ? stats.fulfilled : "—"}
           </div>
         </div>
@@ -210,7 +210,7 @@ function PotsLiveBoard() {
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search flat, hostel, or pot..."
+              placeholder="Search pots or organizers..."
               className="rumi-input min-h-[42px] py-2 pl-10 pr-9"
             />
             {query && (
@@ -323,12 +323,12 @@ function PotsLiveBoard() {
               <Sparkle size={22} weight="fill" />
             </div>
             <h2 className="font-display mt-4 text-xl font-bold text-[#191C1F]">
-              {hasActiveFilters ? "No pots match your filters" : "No campus pots yet"}
+              {hasActiveFilters ? "No pots match your filters" : "No pots yet"}
             </h2>
             <p className="mx-auto mt-2 max-w-sm text-sm text-[#525860]">
               {hasActiveFilters
                 ? "Try clearing a filter or start a fresh pot for your flat."
-                : "Be the first flat to split electricity, shared Wi-Fi, or rent automatically."}
+                : "Start the first pot to split electricity, shared Wi-Fi, or rent automatically."}
             </p>
             <div className="mt-6 flex flex-wrap justify-center gap-2.5">
               {hasActiveFilters && (
@@ -363,23 +363,23 @@ function PotsLiveBoard() {
                 <Link
                   key={pot._id}
                   href={`/pot/${pot.slug}`}
-                  className="rumi-surface group flex flex-col justify-between p-5 transition-[transform,border-color,box-shadow] duration-300 ease-[var(--rumi-ease)] active:scale-[0.985] sm:p-6 [@media(hover:hover)]:hover:-translate-y-1 [@media(hover:hover)]:hover:border-black/20"
+                  className="rumi-surface group flex min-w-0 flex-col justify-between p-5 transition-[transform,border-color,box-shadow] duration-300 ease-[var(--rumi-ease)] active:scale-[0.985] sm:p-6 [@media(hover:hover)]:hover:-translate-y-1 [@media(hover:hover)]:hover:border-black/20"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <CategoryPill category={pot.category} />
                       <StatusPill status={pot.status} />
                     </div>
 
-                    <h2 className="font-display mt-4 text-lg font-bold tracking-[-0.02em] text-[#191C1F] sm:text-xl">
+                    <h2 className="font-display mt-4 break-words text-lg font-bold tracking-[-0.02em] text-[#191C1F] sm:text-xl">
                       {pot.title}
                     </h2>
                     <p className="mt-1 truncate text-xs text-[#656B72]">
-                      {pot.hostelOrArea} · {pot.creatorName}
+                      Organized by {pot.creatorName}
                     </p>
                   </div>
 
-                  <div className="mt-6">
+                  <div className="mt-6 min-w-0">
                     <div className="flex items-baseline justify-between gap-2">
                       <div className="min-w-0 truncate">
                         <span className="font-display tabular-nums text-xl font-bold text-[#191C1F] sm:text-2xl">
@@ -438,7 +438,7 @@ export function PotsDirectoryClient() {
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
           <div className="max-w-xl">
             <h1 className="font-display text-[32px] font-bold leading-[1.06] tracking-[-0.035em] text-[#191C1F] sm:text-5xl">
-              Campus pots
+              Shared pots
             </h1>
             <p className="mt-2.5 text-sm text-[#525860] sm:text-base">
               Join a roommate pot, track live payments, or filter bills by

@@ -50,7 +50,7 @@ export function AuthShell({ mode, children }: AuthShellProps) {
           <div className="rounded-[28px] border border-white/12 bg-[#14171C] p-6 text-white shadow-2xl">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-white/65">
-                {isSignUp ? "Asherifa Flat · Shared Pot" : "Mayfair Flat 4B · Light"}
+                {isSignUp ? "House Bills · Shared Pot" : "Shared Electricity · Prepaid"}
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#191C1F]">
                 <Lightning size={12} weight="fill" className="text-[#0075EB]" />
@@ -120,7 +120,7 @@ export function AuthShell({ mode, children }: AuthShellProps) {
       </div>
 
       {/* Right Clean Auth Form Panel */}
-      <div className="flex flex-col justify-between px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-10 sm:py-8 lg:col-span-6 lg:px-16 xl:px-24">
+      <div className="flex min-w-0 flex-col justify-between px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))] sm:px-10 sm:py-8 lg:col-span-6 lg:px-16 xl:px-24">
         <div className="flex items-center justify-between gap-3">
           <Link
             href="/"
@@ -144,7 +144,7 @@ export function AuthShell({ mode, children }: AuthShellProps) {
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#656B72]">
           <span>Protected &amp; encrypted</span>
-          <span>rumi campus bills</span>
+          <span>rumi shared bills</span>
         </div>
       </div>
     </div>

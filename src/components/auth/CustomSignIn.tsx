@@ -304,7 +304,7 @@ export function CustomSignIn() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="tunde@student.oauife.edu.ng"
+                  placeholder="you@example.com"
                   className="rumi-input"
                 />
                 {errors?.fields?.identifier && (
@@ -512,7 +512,7 @@ export function CustomSignIn() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="tunde@student.oauife.edu.ng"
+                  placeholder="you@example.com"
                   className="rumi-input"
                 />
               </div>

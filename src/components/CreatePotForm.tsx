@@ -48,15 +48,6 @@ interface RoommateRow {
   customAmount: number;
 }
 
-const OAU_AREAS = [
-  "Mayfair, Ile-Ife",
-  "Asherifa Estate",
-  "Moremi Hall, OAU",
-  "Awolowo Hall, OAU",
-  "Damico, Ile-Ife",
-  "Maintenance, Ile-Ife",
-];
-
 function computeEqualShares(total: number, count: number): number[] {
   if (count <= 0) return [];
   const base = Math.floor(total / count);
@@ -79,14 +70,7 @@ export function CreatePotForm() {
   const { user } = useUser();
 
   const [category, setCategory] = useState<PotCategory>(initialCategory);
-  const [title, setTitle] = useState(
-    initialCategory === "data"
-      ? "Moremi Hall — Shared MiFi Data"
-      : initialCategory === "payout"
-        ? "Asherifa Flat — Gas & Water Contribution"
-        : "Mayfair Flat 2A — Prepaid Light",
-  );
-  const [hostelOrArea, setHostelOrArea] = useState("Mayfair, Ile-Ife");
+  const [title, setTitle] = useState("");
   const [targetAmount, setTargetAmount] = useState(
     initialCategory === "data" ? 10000 : initialCategory === "payout" ? 18000 : 12000,
   );
@@ -94,7 +78,7 @@ export function CreatePotForm() {
 
   const [elecProviders, setElecProviders] = useState<BillProvider[]>([]);
   const [elecServiceId, setElecServiceId] = useState("");
-  const [meterNumber, setMeterNumber] = useState("45081927364");
+  const [meterNumber, setMeterNumber] = useState("");
   const [meterType, setMeterType] = useState<"prepaid" | "postpaid">("prepaid");
   const [meterVerified, setMeterVerified] = useState<{
     name: string;
@@ -108,14 +92,12 @@ export function CreatePotForm() {
   const [dataServiceId, setDataServiceId] = useState("");
   const [dataPlans, setDataPlans] = useState<DataPlan[]>([]);
   const [selectedProductId, setSelectedProductId] = useState("");
-  const [routerPhone, setRouterPhone] = useState("08067890123");
+  const [routerPhone, setRouterPhone] = useState("");
 
   const [banks, setBanks] = useState<BankItem[]>([]);
   const [bankCode, setBankCode] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
-  const [payoutNarration, setPayoutNarration] = useState(
-    "Off-campus shared bill settlement",
-  );
+  const [payoutNarration, setPayoutNarration] = useState("");
   const [bankVerified, setBankVerified] = useState<{
     accountName: string;
     source: string;
@@ -241,13 +223,10 @@ export function CreatePotForm() {
     setCategory(next);
     setError(null);
     if (next === "electricity") {
-      setTitle("Mayfair Flat 2A — Prepaid Light");
       setTargetAmount(12000);
     } else if (next === "data") {
-      setTitle("Moremi Hall — Shared MiFi Data");
       setTargetAmount(10000);
     } else {
-      setTitle("Asherifa Flat — Gas & Water Contribution");
       setTargetAmount(18000);
     }
   };
@@ -392,7 +371,6 @@ export function CreatePotForm() {
 
     const payload = {
       title,
-      hostelOrArea,
       category,
       creatorName: creator.name,
       creatorEmail: creator.email,
@@ -521,13 +499,13 @@ export function CreatePotForm() {
                 {
                   id: "electricity" as const,
                   label: "Prepaid Light",
-                  sub: "IBEDC & Discos",
+                  sub: "All Nigerian Discos",
                   icon: Lightning,
                 },
                 {
                   id: "data" as const,
                   label: "Shared Data",
-                  sub: "Hostel MiFi / Router",
+                  sub: "Shared MiFi / Router",
                   icon: WifiHigh,
                 },
                 {
@@ -572,49 +550,24 @@ export function CreatePotForm() {
               })}
             </div>
 
-            <div className="mt-5 grid gap-4 sm:mt-6 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#191C1F]">
-                  Pot title
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="rumi-input"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-[#191C1F]">
-                  Hostel or campus area
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={hostelOrArea}
-                  onChange={(e) => setHostelOrArea(e.target.value)}
-                  className="rumi-input"
-                />
-              </div>
-            </div>
-
-            <div className="mt-3 flex flex-wrap gap-2">
-              {OAU_AREAS.map((area) => (
-                <button
-                  key={area}
-                  type="button"
-                  onClick={() => setHostelOrArea(area)}
-                  className={`min-h-[34px] rounded-full px-3.5 py-1.5 text-xs font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.96] ${
-                    hostelOrArea === area
-                      ? "bg-[#191C1F] text-white"
-                      : "bg-[#F5F6F8] text-[#525860] [@media(hover:hover)]:hover:bg-black/10 [@media(hover:hover)]:hover:text-[#191C1F]"
-                  }`}
-                >
-                  {area}
-                </button>
-              ))}
+            <div className="mt-5 min-w-0 space-y-1.5 sm:mt-6">
+              <label className="block text-xs font-semibold text-[#191C1F]">
+                Pot title
+              </label>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={
+                  category === "electricity"
+                    ? "e.g. Shared Electricity — December"
+                    : category === "data"
+                      ? "e.g. Shared Wi-Fi — Monthly"
+                      : "e.g. House Bills — Gas & Water"
+                }
+                className="rumi-input"
+              />
             </div>
           </div>
 
@@ -643,7 +596,7 @@ export function CreatePotForm() {
                   transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                   className="mt-5 space-y-4"
                 >
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
                         Electricity provider (Disco)
@@ -682,7 +635,7 @@ export function CreatePotForm() {
                   </div>
 
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <div className="flex-1 space-y-1.5">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
                         Meter number
                       </label>
@@ -695,7 +648,7 @@ export function CreatePotForm() {
                           setMeterNumber(e.target.value);
                           setMeterVerified(null);
                         }}
-                        placeholder="e.g. 45081927364"
+                        placeholder="Enter your meter number"
                         className="rumi-input font-mono"
                       />
                     </div>
@@ -718,10 +671,9 @@ export function CreatePotForm() {
                     >
                       <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
                       <div className="min-w-0">
-                        <div className="font-semibold">{meterVerified.name}</div>
+                        <div className="break-words font-semibold">{meterVerified.name}</div>
                         <div className="mt-0.5 opacity-90">
-                          {meterVerified.address} · Min amount:{" "}
-                          {formatNgn(meterVerified.minimumAmount)}
+                          Min amount: {formatNgn(meterVerified.minimumAmount)}
                         </div>
                       </div>
                     </motion.div>
@@ -754,7 +706,7 @@ export function CreatePotForm() {
                   transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                   className="mt-5 space-y-4"
                 >
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
                         Network provider
@@ -781,7 +733,7 @@ export function CreatePotForm() {
                         required
                         value={routerPhone}
                         onChange={(e) => setRouterPhone(e.target.value)}
-                        placeholder="08067890123"
+                        placeholder="e.g. 0801 234 5678"
                         className="rumi-input font-mono"
                       />
                     </div>
@@ -840,7 +792,7 @@ export function CreatePotForm() {
                   transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
                   className="mt-5 space-y-4"
                 >
-                  <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
                         Recipient bank
@@ -879,7 +831,7 @@ export function CreatePotForm() {
                   </div>
 
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <div className="flex-1 space-y-1.5">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
                         10-digit account number (Landlord / Vendor)
                       </label>
@@ -927,6 +879,7 @@ export function CreatePotForm() {
                       type="text"
                       value={payoutNarration}
                       onChange={(e) => setPayoutNarration(e.target.value)}
+                      placeholder="e.g. Shared bill settlement"
                       className="rumi-input"
                     />
                   </div>
@@ -987,7 +940,7 @@ export function CreatePotForm() {
               {displayRoommates.map((row, idx) => (
                 <div
                   key={row.id}
-                  className="grid items-center gap-2.5 rounded-2xl border border-black/[0.06] bg-[#F5F6F8] p-3.5 sm:grid-cols-12 sm:p-3"
+                  className="grid items-center gap-2.5 rounded-2xl border border-black/[0.06] bg-[#F5F6F8] p-3.5 sm:grid-cols-12 sm:p-3 [&>*]:min-w-0"
                 >
                   {/* Mobile Row Header */}
                   <div className="flex items-center justify-between sm:hidden">

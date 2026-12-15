@@ -363,7 +363,7 @@ export function RevolutHero() {
                   >
                     <Image
                       src="/images/hero-center.jpg"
-                      alt="Mayfair Flat 4B Electricity Pot"
+                      alt="Shared Electricity Pot"
                       fill
                       unoptimized
                       sizes="(max-width: 640px) 250px, 310px"
@@ -384,7 +384,7 @@ export function RevolutHero() {
 
                     <div className="text-center text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.34)]">
                       <div className="text-[11px] font-medium tracking-wide text-white/95">
-                        Mayfair Flat 4B
+                        Shared Electricity
                       </div>
                       <div className="font-display tabular-nums mt-0.5 text-[28px] font-bold leading-none tracking-[-0.03em] sm:text-[32px] lg:text-[36px]">
                         ₦12,000
