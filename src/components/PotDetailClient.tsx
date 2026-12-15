@@ -10,10 +10,13 @@ import {
   ArrowLeft,
   ArrowsClockwise,
   Bank,
+  BellRinging,
   Check,
   CheckCircle,
   Clock,
   Copy,
+  DownloadSimple,
+  HouseLine,
   Lightning,
   LockKey,
   QrCode,
@@ -32,6 +35,8 @@ import { formatNgn, formatRelativeTime } from "@/lib/format";
 import { useTransactionHaptics } from "@/lib/useTransactionHaptics";
 import { useConvexConfigured } from "./ConvexClientProvider";
 import { PotQrModal } from "./PotQrModal";
+import { ReceiptModal, type ReceiptData } from "./ReceiptModal";
+import { ReminderModal, type ReminderTarget } from "./ReminderModal";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -86,6 +91,12 @@ function PotDetailContent({ slug }: { slug: string }) {
   const [confirmRefund, setConfirmRefund] = useState(false);
   const [dismissShareCard, setDismissShareCard] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
+  const [reminderState, setReminderState] = useState<{
+    open: boolean;
+    remindAll: boolean;
+    targets: ReminderTarget[];
+  }>({ open: false, remindAll: false, targets: [] });
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -170,6 +181,9 @@ function PotDetailContent({ slug }: { slug: string }) {
   );
   const remaining = Math.max(0, pot.targetAmount - pot.collectedAmount);
   const paidCount = contributions.filter((c) => c.status === "paid").length;
+  const unpaidContributions = contributions.filter(
+    (c) => c.status !== "paid" && c.status !== "refunded",
+  );
   const openSlotsCount = contributions.filter(
     (c) =>
       c.status !== "paid" &&
@@ -183,6 +197,18 @@ function PotDetailContent({ slug }: { slug: string }) {
     ((Boolean(userId) && pot.creatorUserId === userId) ||
       (Boolean(signedInEmail) &&
         pot.creatorEmail.toLowerCase() === signedInEmail));
+  const isParticipant =
+    Boolean(isSignedIn) &&
+    contributions.some(
+      (c) =>
+        (Boolean(userId) && c.claimedByUserId === userId) ||
+        (Boolean(signedInEmail) &&
+          c.roommateEmail?.toLowerCase() === signedInEmail),
+    );
+  const canSendReminders =
+    pot.status === "collecting" &&
+    unpaidContributions.length > 0 &&
+    (isOrganizer || isParticipant);
   const potPath = `/pot/${pot.slug}`;
   const signInHref = `/sign-in?redirect_url=${encodeURIComponent(potPath)}`;
   const signUpHref = `/sign-up?redirect_url=${encodeURIComponent(potPath)}`;
@@ -197,6 +223,110 @@ function PotDetailContent({ slug }: { slug: string }) {
       ? `${pot.title} is 100% funded on Rumi! Meter Token: ${pot.fulfillment.token} (${pot.fulfillment.units ?? ""}). View receipt: ${shareUrl}`
       : `Claim your share for "${pot.title}" (${formatNgn(pot.collectedAmount)} / ${formatNgn(pot.targetAmount)} funded) on Rumi: ${shareUrl}`,
   );
+
+  const destinationSummary = pot.electricityDetails
+    ? `${pot.electricityDetails.providerName} · Meter ${pot.electricityDetails.meterNumber} (${pot.electricityDetails.customerName})`
+    : pot.dataDetails
+      ? `${pot.dataDetails.providerName} · ${pot.dataDetails.planName} (${pot.dataDetails.phoneNumber})`
+      : pot.payoutDetails
+        ? `${pot.payoutDetails.bankName} · ${pot.payoutDetails.accountNumber} (${pot.payoutDetails.accountName})`
+        : pot.title;
+
+  const openContributionReceipt = (c: (typeof contributions)[number]) => {
+    const ref = c.transactionReference || `RUMI-${c._id.slice(-8).toUpperCase()}`;
+    setActiveReceipt({
+      kind: "contribution",
+      receiptNumber: ref,
+      title: pot.title,
+      subtitle: `Paid by ${c.roommateName}`,
+      amount: c.paidAmount || c.expectedAmount,
+      statusLabel: "Verified",
+      timestamp: c.paidAt ?? pot.createdAt,
+      householdName: pot.householdName,
+      details: [
+        { label: "Contributor", value: c.roommateName },
+        ...(c.roommateEmail ? [{ label: "Email", value: c.roommateEmail }] : []),
+        {
+          label: "Payment Channel",
+          value: c.novacChannel ? c.novacChannel.toUpperCase() : "NOVAC",
+        },
+        { label: "Novac Reference", value: ref, mono: true },
+        { label: "Bill Category", value: pot.category.toUpperCase() },
+        { label: "Destination", value: destinationSummary },
+        { label: "Pot Organizer", value: pot.creatorName },
+      ],
+      shareUrl,
+    });
+  };
+
+  const openSettlementReceipt = () => {
+    if (!pot.fulfillment) return;
+    const paidContribs = contributions.filter((c) => c.status === "paid");
+    setActiveReceipt({
+      kind: "settlement",
+      receiptNumber: pot.fulfillment.reference,
+      title: pot.title,
+      subtitle:
+        pot.fulfillment.providerMessage ||
+        `Settled for ${paidContribs.length} contributors`,
+      amount: pot.targetAmount,
+      statusLabel:
+        pot.fulfillment.mode === "live_novac" ? "Settled" : "Test Settled",
+      timestamp: pot.fulfillment.completedAt,
+      householdName: pot.householdName,
+      token: pot.fulfillment.token,
+      units: pot.fulfillment.units,
+      details: [
+        { label: "Fulfillment Ref", value: pot.fulfillment.reference, mono: true },
+        { label: "Category", value: pot.category.toUpperCase() },
+        { label: "Destination", value: destinationSummary },
+        { label: "Organizer", value: pot.creatorName },
+        {
+          label: "Total Funded",
+          value: `${formatNgn(pot.collectedAmount)} (${paidContribs.length}/${contributions.length} paid)`,
+        },
+      ],
+      contributors: paidContribs.map((c) => ({
+        name: c.roommateName,
+        amount: c.paidAmount || c.expectedAmount,
+        channel: c.novacChannel,
+        reference: c.transactionReference,
+      })),
+      shareUrl,
+    });
+  };
+
+  const openRemindModal = (target?: (typeof contributions)[number]) => {
+    setActionError(null);
+    setActionSuccess(null);
+    if (target) {
+      setReminderState({
+        open: true,
+        remindAll: false,
+        targets: [
+          {
+            _id: target._id,
+            roommateName: target.roommateName,
+            expectedAmount: target.expectedAmount,
+            roommateEmail: target.roommateEmail,
+            roommatePhone: target.roommatePhone,
+          },
+        ],
+      });
+    } else {
+      setReminderState({
+        open: true,
+        remindAll: true,
+        targets: unpaidContributions.map((u) => ({
+          _id: u._id,
+          roommateName: u.roommateName,
+          expectedAmount: u.expectedAmount,
+          roommateEmail: u.roommateEmail,
+          roommatePhone: u.roommatePhone,
+        })),
+      });
+    }
+  };
 
   const handleSlotAction = async (
     contributionId: Id<"contributions">,
@@ -551,6 +681,15 @@ function PotDetailContent({ slug }: { slug: string }) {
                 >
                   {pot.status}
                 </span>
+                {pot.householdSlug && pot.householdName && (
+                  <Link
+                    href={`/households/${pot.householdSlug}`}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/12 px-3 py-1 text-[11px] font-semibold text-white transition hover:bg-white/22"
+                  >
+                    <HouseLine size={12} weight="fill" className="text-[#6EB7FF]" />
+                    <span>{pot.householdName}</span>
+                  </Link>
+                )}
               </div>
 
               <h1 className="font-display mt-3.5 break-words text-2xl font-bold leading-tight tracking-[-0.03em] text-white sm:mt-4 sm:text-4xl">
@@ -819,9 +958,19 @@ function PotDetailContent({ slug }: { slug: string }) {
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0B7A43]">
               <span className="min-w-0 break-words">{pot.fulfillment.providerMessage}</span>
-              <span className="break-all font-mono text-[11px]">
-                REF: {pot.fulfillment.reference}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="break-all font-mono text-[11px]">
+                  REF: {pot.fulfillment.reference}
+                </span>
+                <button
+                  type="button"
+                  onClick={openSettlementReceipt}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#191C1F] px-3.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#2C3137]"
+                >
+                  <DownloadSimple size={13} weight="bold" />
+                  <span>Digital Receipt</span>
+                </button>
+              </div>
             </div>
           </section>
         ) : null}
@@ -878,7 +1027,17 @@ function PotDetailContent({ slug }: { slug: string }) {
                   : "Sign in to your rumi account to claim a slot and pay your share."}
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canSendReminders && (
+                <button
+                  type="button"
+                  onClick={() => openRemindModal()}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#FFF5DF] px-3 py-1 text-xs font-semibold text-[#9A5B00] transition hover:bg-[#FDECC4] active:scale-[0.97]"
+                >
+                  <BellRinging size={13} weight="fill" />
+                  <span>Remind Unpaid ({unpaidContributions.length})</span>
+                </button>
+              )}
               {openSlotsCount > 0 && pot.status === "collecting" && (
                 <span className="rounded-full bg-[#E8F3FF] px-3 py-1 font-mono text-xs font-semibold text-[#0075EB]">
                   {openSlotsCount} open
@@ -971,6 +1130,11 @@ function PotDetailContent({ slug }: { slug: string }) {
                     </div>
                     <div className="mt-0.5 break-words text-xs text-[#656B72]">
                       {subtitleParts.join(" · ")}
+                      {c.status !== "paid" && c.lastRemindedAt && (
+                        <span className="ml-1.5 font-medium text-[#9A5B00]">
+                          · Reminded {formatRelativeTime(c.lastRemindedAt)}
+                        </span>
+                      )}
                     </div>
                     {c.transactionReference && (
                       <div className="mt-0.5 break-all font-mono text-[11px] text-[#656B72]">
@@ -985,13 +1149,33 @@ function PotDetailContent({ slug }: { slug: string }) {
                     </span>
 
                     {c.status === "paid" ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F7EE] px-4 py-2 text-xs font-semibold text-[#0B7A43]">
-                        <CheckCircle size={15} weight="fill" />
-                        <span>Cleared</span>
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F7EE] px-3.5 py-2 text-xs font-semibold text-[#0B7A43]">
+                          <CheckCircle size={15} weight="fill" />
+                          <span>Cleared</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openContributionReceipt(c)}
+                          className="rumi-pill-outline min-h-[36px] px-3 py-1.5 text-xs"
+                        >
+                          <Receipt size={13} weight="bold" />
+                          <span>Receipt</span>
+                        </button>
+                      </div>
                     ) : pot.status === "collecting" ? (
                       isSignedIn ? (
                         <div className="flex flex-wrap items-center gap-2">
+                          {canSendReminders && !isCurrentUserRow && (
+                            <button
+                              type="button"
+                              onClick={() => openRemindModal(c)}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#FFF5DF] px-3 py-1.5 text-xs font-semibold text-[#9A5B00] transition hover:bg-[#FDECC4] active:scale-[0.97]"
+                            >
+                              <BellRinging size={13} weight="fill" />
+                              <span>Remind</span>
+                            </button>
+                          )}
                           {c.status === "initiated" && c.transactionReference && (
                             <button
                               type="button"
@@ -1264,6 +1448,26 @@ function PotDetailContent({ slug }: { slug: string }) {
         potSlug={pot.slug}
         targetAmount={pot.targetAmount}
         whatsappHref={`https://wa.me/?text=${whatsappText}`}
+      />
+
+      <ReminderModal
+        open={reminderState.open}
+        onClose={() =>
+          setReminderState((prev) => ({ ...prev, open: false }))
+        }
+        potSlug={pot.slug}
+        potTitle={pot.title}
+        collectedAmount={pot.collectedAmount}
+        targetAmount={pot.targetAmount}
+        shareUrl={shareUrl}
+        targets={reminderState.targets}
+        remindAll={reminderState.remindAll}
+        onSuccess={(summary) => setActionSuccess(summary)}
+      />
+
+      <ReceiptModal
+        receipt={activeReceipt}
+        onClose={() => setActiveReceipt(null)}
       />
     </div>
   );

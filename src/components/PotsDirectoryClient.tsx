@@ -122,7 +122,7 @@ function PotsLiveBoard() {
       if (status !== "all" && pot.status !== status) return false;
       if (normalizedQuery) {
         const haystack =
-          `${pot.title} ${pot.creatorName} ${pot.slug}`.toLowerCase();
+          `${pot.title} ${pot.creatorName} ${pot.slug} ${pot.householdName ?? ""}`.toLowerCase();
         if (!haystack.includes(normalizedQuery)) return false;
       }
       return true;
@@ -381,6 +381,7 @@ function PotsLiveBoard() {
                     </h2>
                     <p className="mt-1 truncate text-xs text-[#656B72]">
                       Organized by {pot.creatorName}
+                      {pot.householdName ? ` · ${pot.householdName}` : ""}
                     </p>
                   </div>
 

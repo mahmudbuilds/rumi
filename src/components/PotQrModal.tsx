@@ -23,14 +23,20 @@ export function PotQrModal({
   potSlug,
   targetAmount,
   whatsappHref,
+  heading = "Scan to join pot",
+  subheading = "Roommates can scan to claim & pay",
+  metaLabel,
 }: {
   open: boolean;
   onClose: () => void;
   shareUrl: string;
   potTitle: string;
   potSlug: string;
-  targetAmount: number;
+  targetAmount?: number;
   whatsappHref: string;
+  heading?: string;
+  subheading?: string;
+  metaLabel?: string;
 }) {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
@@ -125,10 +131,10 @@ export function PotQrModal({
                 </span>
                 <div className="min-w-0">
                   <h2 className="truncate font-display text-base font-bold text-[#191C1F]">
-                    Scan to join pot
+                    {heading}
                   </h2>
                   <p className="truncate text-xs text-[#656B72]">
-                    Roommates can scan to claim &amp; pay
+                    {subheading}
                   </p>
                 </div>
               </div>
@@ -165,7 +171,10 @@ export function PotQrModal({
                   {potTitle}
                 </div>
                 <div className="mt-0.5 font-mono text-xs font-semibold text-[#525860]">
-                  Target: {formatNgn(targetAmount)}
+                  {metaLabel ??
+                    (targetAmount !== undefined
+                      ? `Target: ${formatNgn(targetAmount)}`
+                      : "")}
                 </div>
               </div>
 

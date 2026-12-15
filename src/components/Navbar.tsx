@@ -16,6 +16,7 @@ const LANDING_NAV_LINKS = [
 
 const APP_NAV_LINKS = [
   { href: "/dashboard", label: "Dashboard" },
+  { href: "/households", label: "Households" },
   { href: "/pots", label: "Pots" },
   { href: "/account", label: "Account" },
 ];
@@ -74,6 +75,8 @@ export function Navbar() {
                 !isHomePage &&
                 ((item.href === "/dashboard" &&
                   pathname.startsWith("/dashboard")) ||
+                  (item.href === "/households" &&
+                    pathname.startsWith("/households")) ||
                   (item.href === "/pots" &&
                     (pathname === "/pots" || pathname.startsWith("/pot/"))) ||
                   (item.href === "/account" &&

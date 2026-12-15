@@ -9,6 +9,7 @@
  */
 
 import type * as audit from "../audit.js";
+import type * as households from "../households.js";
 import type * as pots from "../pots.js";
 
 import type {
@@ -19,6 +20,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   audit: typeof audit;
+  households: typeof households;
   pots: typeof pots;
 }>;
 

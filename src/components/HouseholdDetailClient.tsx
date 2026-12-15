@@ -1,0 +1,764 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useAuth, useUser } from "@clerk/nextjs";
+import { useQuery } from "convex/react";
+import { motion } from "motion/react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bank,
+  Check,
+  CheckCircle,
+  Copy,
+  HouseLine,
+  Lightning,
+  LockKey,
+  MapPin,
+  Plus,
+  QrCode,
+  Trash,
+  UserPlus,
+  UsersThree,
+  WarningCircle,
+  WhatsappLogo,
+  WifiHigh,
+} from "@phosphor-icons/react";
+import { api } from "../../convex/_generated/api";
+import type { Id } from "../../convex/_generated/dataModel";
+import { formatNgn, formatRelativeTime } from "@/lib/format";
+import { useConvexConfigured } from "./ConvexClientProvider";
+import { PotQrModal } from "./PotQrModal";
+
+const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+
+type StatusFilter = "all" | "collecting" | "fulfilled" | "refunded";
+
+export function HouseholdDetailClient({ slug }: { slug: string }) {
+  const convexConfigured = useConvexConfigured();
+  if (!convexConfigured) {
+    return (
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F5F6F8] px-5 text-center">
+        <h1 className="font-display text-2xl font-bold text-[#191C1F]">
+          Household unavailable
+        </h1>
+        <p className="mt-2 text-sm text-[#656B72]">
+          Connect Convex to view live household records.
+        </p>
+      </div>
+    );
+  }
+  return <HouseholdDetailContent slug={slug} />;
+}
+
+function HouseholdDetailContent({ slug }: { slug: string }) {
+  const searchParams = useSearchParams();
+  const createdParam = searchParams.get("created") === "1";
+  const { isSignedIn, userId } = useAuth();
+  const { user } = useUser();
+
+  const data = useQuery(api.households.getBySlug, { slug });
+
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [qrOpen, setQrOpen] = useState(false);
+
+  const [joining, setJoining] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [memberName, setMemberName] = useState("");
+  const [memberEmail, setMemberEmail] = useState("");
+  const [memberPhone, setMemberPhone] = useState("");
+  const [savingMember, setSavingMember] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  const signedInEmail =
+    user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
+
+  const copyText = async (label: string, text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopiedKey(label);
+    setTimeout(() => setCopiedKey(null), 1600);
+  };
+
+  const filteredPots = useMemo(() => {
+    if (!data) return [];
+    if (statusFilter === "all") return data.pots;
+    return data.pots.filter((p) => p.status === statusFilter);
+  }, [data, statusFilter]);
+
+  if (data === undefined) {
+    return (
+      <div className="min-h-[100dvh] bg-[#F5F6F8] px-4 pt-24 sm:px-6 sm:pt-28">
+        <div className="mx-auto max-w-4xl">
+          <div className="rumi-surface h-64 animate-pulse p-8" />
+        </div>
+      </div>
+    );
+  }
+
+  if (data === null) {
+    return (
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F5F6F8] px-5 text-center">
+        <h1 className="font-display text-3xl font-bold text-[#191C1F]">
+          Household not found
+        </h1>
+        <p className="mt-2 text-sm text-[#656B72]">
+          This household invite link may be invalid or removed.
+        </p>
+        <Link href="/households" className="rumi-pill-dark mt-6 px-6 py-3 text-sm">
+          <ArrowLeft size={15} weight="bold" />
+          <span>Back to Households</span>
+        </Link>
+      </div>
+    );
+  }
+
+  const { household, members, pots, metrics } = data;
+  const isMember =
+    Boolean(isSignedIn) &&
+    members.some(
+      (m) =>
+        (Boolean(userId) && m.userId === userId) ||
+        (Boolean(signedInEmail) && m.email?.toLowerCase() === signedInEmail),
+    );
+  const isAdmin =
+    Boolean(isSignedIn) &&
+    (household.creatorUserId === userId ||
+      members.some(
+        (m) =>
+          m.role === "admin" &&
+          ((Boolean(userId) && m.userId === userId) ||
+            (Boolean(signedInEmail) &&
+              m.email?.toLowerCase() === signedInEmail)),
+      ));
+
+  const inviteUrl =
+    typeof window !== "undefined"
+      ? `${window.location.origin}/households/${household.slug}?invite=${household.inviteCode}`
+      : `/households/${household.slug}?invite=${household.inviteCode}`;
+
+  const whatsappText = encodeURIComponent(
+    `Join our household "${household.name}" on rumi to split electricity, Wi-Fi, and house bills together! Invite code: ${household.inviteCode} — Link: ${inviteUrl}`,
+  );
+
+  const redirectPath = `/households/${household.slug}?invite=${household.inviteCode}`;
+
+  const handleJoin = async () => {
+    setActionError(null);
+    setActionSuccess(null);
+    setJoining(true);
+    try {
+      const res = await fetch("/api/households/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug: household.slug }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not join household.");
+      } else {
+        setActionSuccess(`Welcome to ${household.name}!`);
+      }
+    } catch {
+      setActionError("Network error while joining household.");
+    } finally {
+      setJoining(false);
+    }
+  };
+
+  const handleAddMember = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError(null);
+    setActionSuccess(null);
+    setSavingMember(true);
+    try {
+      const res = await fetch(`/api/households/${household.slug}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "add",
+          name: memberName,
+          email: memberEmail || undefined,
+          phone: memberPhone || undefined,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not add roommate.");
+      } else {
+        setActionSuccess(`${memberName.trim()} added to ${household.name}.`);
+        setMemberName("");
+        setMemberEmail("");
+        setMemberPhone("");
+        setAddOpen(false);
+      }
+    } catch {
+      setActionError("Network error while adding roommate.");
+    } finally {
+      setSavingMember(false);
+    }
+  };
+
+  const handleRemoveMember = async (
+    memberId: Id<"householdMembers">,
+    name: string,
+  ) => {
+    setActionError(null);
+    setActionSuccess(null);
+    setRemovingId(memberId);
+    try {
+      const res = await fetch(`/api/households/${household.slug}/members`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "remove", memberId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not remove member.");
+      } else {
+        setActionSuccess(`Removed ${name} from ${household.name}.`);
+      }
+    } catch {
+      setActionError("Network error while removing member.");
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
+  return (
+    <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-28 sm:pt-28">
+      <div className="mx-auto max-w-4xl px-4 sm:px-6">
+        {/* Top Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <Link
+            href="/households"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#191C1F] transition hover:border-black/30"
+          >
+            <ArrowLeft size={14} weight="bold" />
+            <span>All Households</span>
+          </Link>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setQrOpen(true)}
+              className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs"
+            >
+              <QrCode size={14} weight="bold" />
+              <span>QR Invite</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => copyText("invite", inviteUrl)}
+              className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs"
+            >
+              {copiedKey === "invite" ? (
+                <Check size={14} weight="bold" className="text-[#0B7A43]" />
+              ) : (
+                <Copy size={14} weight="bold" />
+              )}
+              <span>
+                {copiedKey === "invite" ? "Link Copied" : "Copy Invite"}
+              </span>
+            </button>
+            <a
+              href={`https://wa.me/?text=${whatsappText}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="rumi-pill-dark min-h-[38px] px-3.5 py-2 text-xs"
+            >
+              <WhatsappLogo size={14} weight="fill" />
+              <span>Invite</span>
+            </a>
+          </div>
+        </div>
+
+        {/* Invite Join Banner for Non-Members */}
+        {!isSignedIn ? (
+          <section className="mt-5 rounded-[22px] border border-[#0075EB]/20 bg-[#E8F3FF] p-5 sm:flex sm:items-center sm:justify-between sm:gap-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#191C1F] text-white">
+                <LockKey size={18} weight="fill" />
+              </span>
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#191C1F]">
+                  You&apos;re invited to {household.name}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#384654]">
+                  Sign in or create a free account to join this household and
+                  split bills with your flatmates.
+                </p>
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2 sm:mt-0 sm:shrink-0">
+              <Link
+                href={`/sign-up?redirect_url=${encodeURIComponent(redirectPath)}`}
+                className="rumi-pill-dark min-h-[40px] px-4 py-2 text-xs"
+              >
+                Create account
+              </Link>
+              <Link
+                href={`/sign-in?redirect_url=${encodeURIComponent(redirectPath)}`}
+                className="rumi-pill-outline min-h-[40px] px-4 py-2 text-xs"
+              >
+                Log in
+              </Link>
+            </div>
+          </section>
+        ) : !isMember ? (
+          <section className="mt-5 rounded-[22px] border border-[#0B7A43]/20 bg-[#E7F7EE] p-5 sm:flex sm:items-center sm:justify-between sm:gap-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0B7A43] text-white">
+                <UserPlus size={19} weight="bold" />
+              </span>
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#0B7A43]">
+                  Join {household.name}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#14532D]">
+                  Joining adds you to the flat roster so new shared bills
+                  automatically include your share.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={joining}
+              onClick={handleJoin}
+              className="rumi-pill-dark mt-3 min-h-[40px] px-5 py-2 text-xs sm:mt-0"
+            >
+              {joining ? "Joining..." : "Join Household"}
+            </button>
+          </section>
+        ) : createdParam ? (
+          <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
+            <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
+            <span>
+              Household created! Share invite code{" "}
+              <strong className="font-mono">{household.inviteCode}</strong> or
+              the WhatsApp invite link with your roommates.
+            </span>
+          </div>
+        ) : null}
+
+        {actionError && (
+          <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+            <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+        )}
+
+        {actionSuccess && (
+          <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#E7F7EE] px-4 py-3 text-xs font-medium text-[#0B7A43]">
+            <CheckCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+            <span>{actionSuccess}</span>
+          </div>
+        )}
+
+        {/* Household Financial Dashboard Hero */}
+        <section className="mt-5 overflow-hidden rounded-[24px] bg-[#191C1F] p-5 text-white shadow-xl sm:mt-6 sm:rounded-[28px] sm:p-8">
+          <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1 text-[11px] font-semibold text-white">
+                  <HouseLine size={13} weight="fill" className="text-[#6EB7FF]" />
+                  <span>Household Dashboard</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => copyText("code", household.inviteCode)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-mono text-[11px] font-semibold text-white/90 hover:bg-white/20"
+                >
+                  <span>CODE: {household.inviteCode}</span>
+                  {copiedKey === "code" ? (
+                    <Check size={11} weight="bold" className="text-emerald-400" />
+                  ) : (
+                    <Copy size={11} weight="bold" />
+                  )}
+                </button>
+              </div>
+
+              <h1 className="font-display mt-3.5 break-words text-2xl font-bold leading-tight tracking-[-0.03em] text-white sm:text-4xl">
+                {household.name}
+              </h1>
+
+              <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/60">
+                {household.area && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin size={12} weight="bold" />
+                    {household.area}
+                  </span>
+                )}
+                <span>
+                  {members.length}{" "}
+                  {members.length === 1 ? "roommate" : "roommates"}
+                </span>
+                <span>· Admin: {household.creatorName}</span>
+              </div>
+            </div>
+
+            {isMember && (
+              <Link
+                href={`/create?household=${encodeURIComponent(household.slug)}`}
+                className="rumi-pill-light shrink-0 px-5 py-2.5 text-sm"
+              >
+                <Plus size={15} weight="bold" />
+                <span>New Household Bill</span>
+              </Link>
+            )}
+          </div>
+
+          <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
+            <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-3.5">
+              <div className="text-[11px] text-white/55">Total Pooled</div>
+              <div className="font-display tabular-nums mt-1 text-lg font-bold text-white sm:text-xl">
+                {formatNgn(metrics.totalPooled)}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-3.5">
+              <div className="text-[11px] text-white/55">Outstanding</div>
+              <div className="font-display tabular-nums mt-1 text-lg font-bold text-amber-300 sm:text-xl">
+                {formatNgn(metrics.totalOutstanding)}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-3.5">
+              <div className="text-[11px] text-white/55">Active Bills</div>
+              <div className="font-display tabular-nums mt-1 text-lg font-bold text-[#6EB7FF] sm:text-xl">
+                {metrics.collectingCount}
+              </div>
+            </div>
+            <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-3.5">
+              <div className="text-[11px] text-white/55">Settled Bills</div>
+              <div className="font-display tabular-nums mt-1 text-lg font-bold text-emerald-300 sm:text-xl">
+                {metrics.fulfilledCount}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Roommates Roster Section */}
+        <section className="rumi-surface mt-5 overflow-hidden sm:mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/[0.06] px-5 py-4 sm:px-6">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#191C1F]">
+                Household Roommates ({members.length})
+              </h2>
+              <p className="text-xs text-[#656B72]">
+                Saved members auto-populate whenever you launch a new bill for{" "}
+                {household.name}.
+              </p>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setAddOpen((prev) => !prev)}
+                className="rumi-pill-outline min-h-[38px] px-3.5 py-1.5 text-xs"
+              >
+                <UserPlus size={14} weight="bold" />
+                <span>{addOpen ? "Close" : "Add Roommate"}</span>
+              </button>
+            )}
+          </div>
+
+          {addOpen && isAdmin && (
+            <form
+              onSubmit={handleAddMember}
+              className="border-b border-black/[0.06] bg-[#F9FAFB] px-5 py-4 sm:px-6"
+            >
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <input
+                  type="text"
+                  required
+                  value={memberName}
+                  onChange={(e) => setMemberName(e.target.value)}
+                  placeholder="Roommate name *"
+                  className="rumi-input min-h-[42px] bg-white py-2 text-xs"
+                />
+                <input
+                  type="email"
+                  value={memberEmail}
+                  onChange={(e) => setMemberEmail(e.target.value)}
+                  placeholder="Email (optional)"
+                  className="rumi-input min-h-[42px] bg-white py-2 text-xs"
+                />
+                <input
+                  type="tel"
+                  value={memberPhone}
+                  onChange={(e) => setMemberPhone(e.target.value)}
+                  placeholder="WhatsApp / Phone (optional)"
+                  className="rumi-input min-h-[42px] bg-white py-2 text-xs"
+                />
+              </div>
+              <div className="mt-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAddOpen(false)}
+                  className="rumi-pill-outline min-h-[36px] px-4 py-1.5 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingMember}
+                  className="rumi-pill-dark min-h-[36px] px-4 py-1.5 text-xs"
+                >
+                  {savingMember ? "Adding..." : "Save Member"}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="divide-y divide-black/[0.06]">
+            {members.map((m) => {
+              const isMe =
+                (Boolean(userId) && m.userId === userId) ||
+                (Boolean(signedInEmail) &&
+                  m.email?.toLowerCase() === signedInEmail);
+              const canRemove =
+                (isAdmin && m.role !== "admin") || (isMe && m.role !== "admin");
+
+              return (
+                <div
+                  key={m._id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 sm:px-6"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F5F6F8] font-display text-xs font-bold text-[#191C1F]">
+                      {m.name.slice(0, 2).toUpperCase()}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate font-display text-sm font-bold text-[#191C1F]">
+                          {m.name}
+                        </span>
+                        {isMe && (
+                          <span className="rounded-full bg-[#191C1F] px-2 py-0.5 text-[10px] font-semibold text-white">
+                            You
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                            m.role === "admin"
+                              ? "bg-[#E8F3FF] text-[#0075EB]"
+                              : "bg-[#F5F6F8] text-[#656B72]"
+                          }`}
+                        >
+                          {m.role}
+                        </span>
+                        {m.userId ? (
+                          <span className="rounded-full bg-[#E7F7EE] px-2 py-0.5 text-[10px] font-semibold text-[#0B7A43]">
+                            Verified
+                          </span>
+                        ) : (
+                          <span className="rounded-full bg-[#FFF5DF] px-2 py-0.5 text-[10px] font-semibold text-[#9A5B00]">
+                            Invited
+                          </span>
+                        )}
+                      </div>
+                      {(m.email || m.phone) && (
+                        <div className="mt-0.5 truncate text-xs text-[#656B72]">
+                          {[m.email, m.phone].filter(Boolean).join(" · ")}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {canRemove && (
+                    <button
+                      type="button"
+                      disabled={removingId === m._id}
+                      onClick={() => handleRemoveMember(m._id, m.name)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-[#656B72] hover:bg-[#FDECEC] hover:text-[#B42318]"
+                    >
+                      <Trash size={13} weight="bold" />
+                      <span>{isMe ? "Leave" : "Remove"}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Household Expense History */}
+        <section className="rumi-surface mt-5 p-5 sm:mt-6 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#191C1F]">
+                Household Expense History ({pots.length})
+              </h2>
+              <p className="text-xs text-[#656B72]">
+                Every shared utility, Wi-Fi, rent, and gas bill created under{" "}
+                {household.name}.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "collecting", label: "Collecting" },
+                  { id: "fulfilled", label: "Fulfilled" },
+                  { id: "refunded", label: "Refunded" },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setStatusFilter(tab.id)}
+                  className={`min-h-[32px] rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    statusFilter === tab.id
+                      ? "bg-[#191C1F] text-white"
+                      : "bg-[#F5F6F8] text-[#656B72] hover:text-[#191C1F]"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredPots.length === 0 ? (
+            <div className="mt-5 rounded-2xl bg-[#F5F6F8] p-8 text-center">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-white text-[#191C1F]">
+                <UsersThree size={20} weight="bold" />
+              </div>
+              <p className="mt-3 font-display text-sm font-bold text-[#191C1F]">
+                {pots.length === 0
+                  ? "No shared bills in this household yet"
+                  : "No bills match this status filter"}
+              </p>
+              <p className="mt-1 text-xs text-[#656B72]">
+                Launch an electricity, shared Wi-Fi, or house bill and your{" "}
+                {members.length} roommates will be pre-filled automatically.
+              </p>
+              {isMember && (
+                <Link
+                  href={`/create?household=${encodeURIComponent(household.slug)}`}
+                  className="rumi-pill-dark mt-4 px-5 py-2.5 text-xs"
+                >
+                  <Plus size={14} weight="bold" />
+                  <span>Start Household Bill</span>
+                </Link>
+              )}
+            </div>
+          ) : (
+            <div className="mt-5 space-y-3">
+              {filteredPots.map((pot) => {
+                const pct = Math.min(
+                  100,
+                  Math.round((pot.collectedAmount / pot.targetAmount) * 100),
+                );
+                return (
+                  <Link
+                    key={pot._id}
+                    href={`/pot/${pot.slug}`}
+                    className="block rounded-2xl border border-black/[0.06] bg-[#F5F6F8] p-4 transition hover:border-black/20 hover:bg-white"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-semibold capitalize text-[#191C1F]">
+                            {pot.category === "electricity" ? (
+                              <Lightning
+                                size={11}
+                                weight="fill"
+                                className="text-[#0075EB]"
+                              />
+                            ) : pot.category === "data" ? (
+                              <WifiHigh
+                                size={11}
+                                weight="bold"
+                                className="text-[#9A5B00]"
+                              />
+                            ) : (
+                              <Bank
+                                size={11}
+                                weight="bold"
+                                className="text-[#0B7A43]"
+                              />
+                            )}
+                            <span>{pot.category}</span>
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold capitalize ${
+                              pot.status === "fulfilled"
+                                ? "bg-[#E7F7EE] text-[#0B7A43]"
+                                : pot.status === "refunded" ||
+                                    pot.status === "failed"
+                                  ? "bg-[#FDECEC] text-[#B42318]"
+                                  : "bg-white text-[#191C1F]"
+                            }`}
+                          >
+                            {pot.status}
+                          </span>
+                        </div>
+                        <div className="font-display mt-2 truncate text-base font-bold text-[#191C1F]">
+                          {pot.title}
+                        </div>
+                        <div className="mt-0.5 text-xs text-[#656B72]">
+                          {pot.paidCount}/{pot.totalContributors} paid ·{" "}
+                          {formatRelativeTime(pot.createdAt)}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 text-right">
+                        <div>
+                          <div className="font-display tabular-nums text-base font-bold text-[#191C1F]">
+                            {formatNgn(pot.collectedAmount)}
+                          </div>
+                          <div className="font-mono text-[11px] text-[#656B72]">
+                            of {formatNgn(pot.targetAmount)}
+                          </div>
+                        </div>
+                        <ArrowRight size={15} weight="bold" className="text-[#656B72]" />
+                      </div>
+                    </div>
+
+                    <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
+                      <motion.div
+                        initial={false}
+                        animate={{ scaleX: pct / 100 }}
+                        transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
+                        className={`h-full w-full origin-left rounded-full ${
+                          pot.status === "fulfilled"
+                            ? "bg-[#0B7A43]"
+                            : pot.status === "refunded"
+                              ? "bg-[#B42318]"
+                              : "bg-[#191C1F]"
+                        }`}
+                      />
+                    </div>
+
+                    {pot.token && (
+                      <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl bg-[#E7F7EE] px-3 py-1 font-mono text-[11px] font-semibold text-[#0B7A43]">
+                        <Lightning size={12} weight="fill" />
+                        <span>Token: {pot.token}</span>
+                      </div>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      <PotQrModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        shareUrl={inviteUrl}
+        potTitle={household.name}
+        potSlug={`household-${household.slug}`}
+        heading="Scan to join household"
+        subheading="Roommates scan to join your flat roster"
+        metaLabel={`Invite Code: ${household.inviteCode}`}
+        whatsappHref={`https://wa.me/?text=${whatsappText}`}
+      />
+    </div>
+  );
+}

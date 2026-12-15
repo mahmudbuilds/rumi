@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth, useUser } from "@clerk/nextjs";
+import { useQuery } from "convex/react";
 import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
   ArrowLeft,
@@ -11,6 +12,7 @@ import {
   ArrowsClockwise,
   Bank,
   CheckCircle,
+  HouseLine,
   Lightning,
   LinkSimple,
   LockKey,
@@ -24,7 +26,9 @@ import {
   WifiHigh,
   X,
 } from "@phosphor-icons/react";
+import { api } from "../../convex/_generated/api";
 import { formatNgn } from "@/lib/format";
+import { useConvexConfigured } from "./ConvexClientProvider";
 import { SearchableSelect, type SearchableOption } from "./SearchableSelect";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
@@ -140,7 +144,157 @@ interface RoommateRow {
   name: string;
   email: string;
   phone: string;
+  claimedByUserId?: string;
   customAmount: number;
+}
+
+interface SelectedHouseholdInfo {
+  slug: string;
+  name: string;
+  area?: string;
+  members: Array<{
+    _id: string;
+    userId?: string;
+    name: string;
+    email?: string;
+    phone?: string;
+  }>;
+}
+
+function HouseholdSelectorBanner({
+  userId,
+  email,
+  initialSlug,
+  selectedSlug,
+  onSelect,
+}: {
+  userId: string;
+  email: string;
+  initialSlug: string | null;
+  selectedSlug: string;
+  onSelect: (hh: SelectedHouseholdInfo | null) => void;
+}) {
+  const households = useQuery(api.households.listForUser, {
+    userId,
+    email: email || undefined,
+  });
+  const autoAppliedRef = useRef(false);
+
+  useEffect(() => {
+    if (!initialSlug || autoAppliedRef.current || !households) return;
+    const match = households.find((h) => h.household.slug === initialSlug);
+    if (match) {
+      autoAppliedRef.current = true;
+      onSelect({
+        slug: match.household.slug,
+        name: match.household.name,
+        area: match.household.area,
+        members: match.members.map((m) => ({
+          _id: m._id,
+          userId: m.userId,
+          name: m.name,
+          email: m.email,
+          phone: m.phone,
+        })),
+      });
+    }
+  }, [initialSlug, households, onSelect]);
+
+  if (!households) return null;
+
+  return (
+    <div className="rumi-surface p-5 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#E8F3FF] text-[#0075EB]">
+            <HouseLine size={18} weight="fill" />
+          </span>
+          <div>
+            <h2 className="font-display text-sm font-bold text-[#191C1F]">
+              Link to a Household (optional)
+            </h2>
+            <p className="text-xs text-[#656B72]">
+              Pick a saved flat to auto-fill your roommates and log this bill in
+              your household history.
+            </p>
+          </div>
+        </div>
+        <Link
+          href="/households"
+          className="text-xs font-semibold text-[#0075EB] hover:underline"
+        >
+          Manage households
+        </Link>
+      </div>
+
+      {households.length === 0 ? (
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F5F6F8] px-4 py-3 text-xs text-[#525860]">
+          <span>
+            No saved households yet — create one to reuse your roommate list
+            across every bill.
+          </span>
+          <Link
+            href="/households"
+            className="font-semibold text-[#191C1F] underline underline-offset-2"
+          >
+            Create household
+          </Link>
+        </div>
+      ) : (
+        <div className="mt-3.5 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => onSelect(null)}
+            className={`min-h-[36px] rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+              selectedSlug === ""
+                ? "bg-[#191C1F] text-white"
+                : "bg-[#F5F6F8] text-[#525860] hover:bg-black/10 hover:text-[#191C1F]"
+            }`}
+          >
+            Standalone pot
+          </button>
+          {households.map((item) => {
+            const active = selectedSlug === item.household.slug;
+            return (
+              <button
+                key={item.household._id}
+                type="button"
+                onClick={() =>
+                  onSelect({
+                    slug: item.household.slug,
+                    name: item.household.name,
+                    area: item.household.area,
+                    members: item.members.map((m) => ({
+                      _id: m._id,
+                      userId: m.userId,
+                      name: m.name,
+                      email: m.email,
+                      phone: m.phone,
+                    })),
+                  })
+                }
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                  active
+                    ? "bg-[#191C1F] text-white"
+                    : "bg-[#F5F6F8] text-[#525860] hover:bg-black/10 hover:text-[#191C1F]"
+                }`}
+              >
+                <HouseLine size={13} weight={active ? "fill" : "bold"} />
+                <span>{item.household.name}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] ${
+                    active ? "bg-white/20 text-white" : "bg-white text-[#656B72]"
+                  }`}
+                >
+                  {item.memberCount}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function computeEqualShares(total: number, count: number): number[] {
@@ -161,9 +315,13 @@ export function CreatePotForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialCategory = parseInitialCategory(searchParams.get("category"));
-  const { isSignedIn } = useAuth();
+  const initialHouseholdSlug = searchParams.get("household");
+  const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
+  const convexConfigured = useConvexConfigured();
 
+  const [selectedHousehold, setSelectedHousehold] =
+    useState<SelectedHouseholdInfo | null>(null);
   const [category, setCategory] = useState<PotCategory>(initialCategory);
   const [title, setTitle] = useState("");
   const [targetAmount, setTargetAmount] = useState(
@@ -262,6 +420,41 @@ export function CreatePotForm() {
     user?.username ||
     "";
   const clerkPrimaryEmail = user?.primaryEmailAddress?.emailAddress || "";
+
+  const handleSelectHousehold = useCallback(
+    (hh: SelectedHouseholdInfo | null) => {
+      setSelectedHousehold(hh);
+      if (!hh) return;
+
+      const normalizedMe = clerkPrimaryEmail.trim().toLowerCase();
+      const sorted = [...hh.members].sort((a, b) => {
+        const aIsMe =
+          (Boolean(userId) && a.userId === userId) ||
+          (Boolean(normalizedMe) && a.email?.toLowerCase() === normalizedMe);
+        const bIsMe =
+          (Boolean(userId) && b.userId === userId) ||
+          (Boolean(normalizedMe) && b.email?.toLowerCase() === normalizedMe);
+        if (aIsMe && !bIsMe) return -1;
+        if (!aIsMe && bIsMe) return 1;
+        return 0;
+      });
+
+      const nextCount = Math.max(1, sorted.length);
+      const shares = computeEqualShares(targetAmount, nextCount);
+      setOrganizerEdited(true);
+      setRoommates(
+        sorted.map((m, idx) => ({
+          id: idx === 0 ? "r1" : `hh-${m._id}`,
+          name: idx === 0 ? m.name || clerkFullName : m.name,
+          email: idx === 0 ? m.email || clerkPrimaryEmail : m.email || "",
+          phone: m.phone || "",
+          claimedByUserId: m.userId,
+          customAmount: shares[idx] ?? 0,
+        })),
+      );
+    },
+    [clerkFullName, clerkPrimaryEmail, targetAmount, userId],
+  );
 
   const displayRoommates = useMemo(() => {
     if (organizerEdited || (!clerkFullName && !clerkPrimaryEmail)) {
@@ -634,6 +827,8 @@ export function CreatePotForm() {
 
     const payload = {
       title,
+      hostelOrArea: selectedHousehold?.area || undefined,
+      householdSlug: selectedHousehold?.slug || undefined,
       category,
       creatorName,
       creatorEmail,
@@ -671,17 +866,22 @@ export function CreatePotForm() {
               narration: payoutNarration,
             }
           : undefined,
-      roommates: displayRoommates.map((r, idx) => ({
-        name:
-          idx === 0
-            ? creatorName
-            : r.name.trim() || `Open Share #${idx + 1}`,
-        email: idx === 0 ? creatorEmail : undefined,
-        phone: r.phone || undefined,
-        isOpenSlot: idx !== 0,
-        expectedAmount:
-          splitMode === "equal" ? equalShares[idx] : Number(r.customAmount),
-      })),
+      roommates: displayRoommates.map((r, idx) => {
+        const hasAssignedIdentity =
+          idx === 0 || Boolean(r.claimedByUserId || r.email.trim());
+        return {
+          name:
+            idx === 0
+              ? creatorName
+              : r.name.trim() || `Open Share #${idx + 1}`,
+          email: idx === 0 ? creatorEmail : r.email.trim() || undefined,
+          phone: r.phone || undefined,
+          claimedByUserId: idx === 0 ? undefined : r.claimedByUserId,
+          isOpenSlot: !hasAssignedIdentity,
+          expectedAmount:
+            splitMode === "equal" ? equalShares[idx] : Number(r.customAmount),
+        };
+      }),
     };
 
     setSubmitting(true);
@@ -755,6 +955,17 @@ export function CreatePotForm() {
           </div>
         ) : (
         <form onSubmit={handleSubmit} className="mt-6 space-y-5 sm:mt-8 sm:space-y-6">
+          {/* Optional Persistent Household Picker */}
+          {convexConfigured && userId && (
+            <HouseholdSelectorBanner
+              userId={userId}
+              email={clerkPrimaryEmail}
+              initialSlug={initialHouseholdSlug}
+              selectedSlug={selectedHousehold?.slug ?? ""}
+              onSelect={handleSelectHousehold}
+            />
+          )}
+
           {/* Step 1: Category Selector */}
           <div className="rumi-surface p-5 sm:p-8">
             <h2 className="font-display text-base font-bold text-[#191C1F]">

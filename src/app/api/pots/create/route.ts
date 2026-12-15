@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fetchMutation } from "convex/nextjs";
+import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
+import type { Id } from "../../../../../convex/_generated/dataModel";
 import { generatePotSlug } from "@/lib/format";
 import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 interface CreatePotRequestBody {
   title: string;
   hostelOrArea?: string;
+  householdSlug?: string;
   category: "electricity" | "data" | "payout";
   creatorName: string;
   creatorEmail: string;
@@ -39,6 +41,7 @@ interface CreatePotRequestBody {
     name?: string;
     email?: string;
     phone?: string;
+    claimedByUserId?: string;
     isOpenSlot?: boolean;
     expectedAmount: number;
   }>;
@@ -153,12 +156,14 @@ export async function POST(req: NextRequest) {
         };
       }
 
+      const hasAssignedIdentity = Boolean(r.claimedByUserId || trimmedEmail);
       return {
         name: trimmedName || `Open Share #${idx + 1}`,
         email: trimmedEmail || undefined,
         phone: r.phone?.trim() || undefined,
-        claimedByUserId: undefined,
-        isOpenSlot: r.isOpenSlot !== undefined ? r.isOpenSlot : true,
+        claimedByUserId: r.claimedByUserId?.trim() || undefined,
+        isOpenSlot:
+          r.isOpenSlot !== undefined ? r.isOpenSlot : !hasAssignedIdentity,
         expectedAmount,
       };
     });
@@ -193,11 +198,40 @@ export async function POST(req: NextRequest) {
 
     const slug = generatePotSlug(body.title);
 
+    let linkedHousehold: {
+      householdId: Id<"households">;
+      householdSlug: string;
+      householdName: string;
+      area?: string;
+    } | null = null;
+
+    if (body.householdSlug?.trim()) {
+      const hh = await fetchQuery(api.households.getBySlug, {
+        slug: body.householdSlug.trim(),
+      });
+      if (hh) {
+        linkedHousehold = {
+          householdId: hh.household._id,
+          householdSlug: hh.household.slug,
+          householdName: hh.household.name,
+          area: hh.household.area,
+        };
+      }
+    }
+
+    const effectiveArea =
+      body.hostelOrArea?.trim() || linkedHousehold?.area || undefined;
+
     const created = await fetchMutation(api.pots.createPot, {
       slug,
       title: body.title.trim(),
-      ...(body.hostelOrArea?.trim()
-        ? { hostelOrArea: body.hostelOrArea.trim() }
+      ...(effectiveArea ? { hostelOrArea: effectiveArea } : {}),
+      ...(linkedHousehold
+        ? {
+            householdId: linkedHousehold.householdId,
+            householdSlug: linkedHousehold.householdSlug,
+            householdName: linkedHousehold.householdName,
+          }
         : {}),
       category: body.category,
       creatorUserId: authResult.user.userId,

@@ -248,3 +248,27 @@ textarea {
     scroll-behavior: auto !important;
   }
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .rumi-printable-receipt,
+  .rumi-printable-receipt * {
+    visibility: visible;
+  }
+
+  .rumi-printable-receipt {
+    position: fixed;
+    inset: 0;
+    margin: 0 auto !important;
+    max-width: 100% !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+  }
+
+  .rumi-no-print {
+    display: none !important;
+  }
+}

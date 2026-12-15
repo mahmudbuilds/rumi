@@ -8,15 +8,19 @@ import { motion } from "motion/react";
 import {
   ArrowRight,
   Bank,
+  BellRinging,
   Check,
   CheckCircle,
   Copy,
+  HouseLine,
   Lightning,
   LockKey,
+  MapPin,
   Plus,
   Receipt,
   ShieldCheck,
   Sparkle,
+  UsersThree,
   WifiHigh,
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
@@ -86,6 +90,14 @@ function DashboardLiveData({
 }) {
   const pots = useQuery(api.pots.listRecent, { limit: 40 });
   const recentAudit = useQuery(api.audit.listRecent, { limit: 6 });
+  const households = useQuery(api.households.listForUser, {
+    userId,
+    email: email || undefined,
+  });
+  const pendingShares = useQuery(api.pots.listPendingForUser, {
+    userId,
+    email: email || undefined,
+  });
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
 
   const { myPots, otherPots, metrics } = useMemo(() => {
@@ -205,6 +217,76 @@ function DashboardLiveData({
         </div>
       </section>
 
+      {/* Pending Shares & Payment Reminders Banner */}
+      {pendingShares && pendingShares.length > 0 && (
+        <section className="rounded-[22px] border border-[#9A5B00]/20 bg-[#FFF8E7] p-4 sm:rounded-[24px] sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#9A5B00] text-white">
+                <BellRinging size={18} weight="fill" />
+              </span>
+              <div>
+                <h2 className="font-display text-sm font-bold text-[#191C1F] sm:text-base">
+                  Outstanding shares &amp; reminders ({pendingShares.length})
+                </h2>
+                <p className="text-xs text-[#6B4A12]">
+                  Clear your pending roommate contributions so your flat bills
+                  settle on time.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3.5 space-y-2.5">
+            {pendingShares.slice(0, 4).map((item) => (
+              <div
+                key={item.contributionId}
+                className="flex flex-col justify-between gap-3 rounded-2xl bg-white p-3.5 shadow-xs sm:flex-row sm:items-center sm:px-4"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-display text-sm font-bold text-[#191C1F]">
+                      {item.potTitle}
+                    </span>
+                    {item.householdName && (
+                      <span className="rounded-full bg-[#F5F6F8] px-2 py-0.5 text-[10px] font-semibold text-[#525860]">
+                        {item.householdName}
+                      </span>
+                    )}
+                    {item.reminderCount > 0 && (
+                      <span className="rounded-full bg-[#FFF5DF] px-2 py-0.5 text-[10px] font-semibold text-[#9A5B00]">
+                        Reminded{" "}
+                        {item.lastRemindedAt
+                          ? formatRelativeTime(item.lastRemindedAt)
+                          : `${item.reminderCount}x`}
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 truncate text-xs text-[#656B72]">
+                    {item.latestReminderSender
+                      ? `${item.latestReminderSender} sent a reminder · Share due`
+                      : `Organized by ${item.organizerName}`}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 sm:shrink-0">
+                  <span className="font-display tabular-nums text-sm font-bold text-[#191C1F]">
+                    {formatNgn(item.expectedAmount)}
+                  </span>
+                  <Link
+                    href={`/pot/${item.potSlug}`}
+                    className="rumi-pill-dark min-h-[38px] px-4 py-1.5 text-xs"
+                  >
+                    <span>Pay Share</span>
+                    <ArrowRight size={13} weight="bold" />
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Quick Split Launchers */}
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -267,6 +349,105 @@ function DashboardLiveData({
             );
           })}
         </div>
+      </section>
+
+      {/* Your Households Strip */}
+      <section>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-base font-bold text-[#191C1F] sm:text-lg">
+              Your households
+            </h2>
+            <p className="text-xs text-[#656B72]">
+              Saved flats with shared rosters, invite codes, and household bill
+              history.
+            </p>
+          </div>
+          <Link
+            href="/households"
+            className="text-xs font-semibold text-[#0075EB] hover:underline"
+          >
+            {households && households.length > 0 ? "Manage all" : "Create or join"}
+          </Link>
+        </div>
+
+        {!households ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[0, 1].map((i) => (
+              <div
+                key={i}
+                className="h-28 animate-pulse rounded-[20px] bg-white sm:rounded-[24px]"
+              />
+            ))}
+          </div>
+        ) : households.length === 0 ? (
+          <div className="rumi-surface flex flex-col items-start justify-between gap-4 p-5 sm:flex-row sm:items-center">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#E8F3FF] text-[#0075EB]">
+                <HouseLine size={20} weight="fill" />
+              </span>
+              <div>
+                <div className="font-display text-sm font-bold text-[#191C1F]">
+                  Set up your flat or hostel household
+                </div>
+                <p className="mt-0.5 text-xs text-[#656B72]">
+                  Invite roommates once with a code and pre-fill every new
+                  electricity, Wi-Fi, or rent bill in one tap.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/households"
+              className="rumi-pill-dark min-h-[40px] w-full shrink-0 px-5 py-2 text-xs sm:w-auto"
+            >
+              <Plus size={14} weight="bold" />
+              <span>Create Household</span>
+            </Link>
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {households.slice(0, 4).map((item) => (
+              <Link
+                key={item.household._id}
+                href={`/households/${item.household.slug}`}
+                className="rumi-surface flex min-w-0 items-center justify-between gap-3 p-4 transition-[border-color,transform] duration-150 active:scale-[0.985] sm:p-5 [@media(hover:hover)]:hover:-translate-y-0.5 [@media(hover:hover)]:hover:border-black/20"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate font-display text-sm font-bold text-[#191C1F] sm:text-base">
+                      {item.household.name}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#F5F6F8] px-2 py-0.5 font-mono text-[10px] font-semibold text-[#525860]">
+                      {item.household.inviteCode}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#656B72]">
+                    <span className="inline-flex items-center gap-1">
+                      <UsersThree size={12} weight="bold" />
+                      {item.memberCount} members
+                    </span>
+                    {item.household.area && (
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin size={11} weight="bold" />
+                        {item.household.area}
+                      </span>
+                    )}
+                    <span>· {item.potCount} bills</span>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 text-right">
+                  <div>
+                    <div className="font-display tabular-nums text-sm font-bold text-[#191C1F]">
+                      {formatNgn(item.totalPooled)}
+                    </div>
+                    <div className="text-[10.5px] text-[#656B72]">pooled</div>
+                  </div>
+                  <ArrowRight size={14} weight="bold" className="text-[#656B72]" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Pots You Organized */}

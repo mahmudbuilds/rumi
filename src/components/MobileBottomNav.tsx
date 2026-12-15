@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { LayoutGroup, motion } from "motion/react";
 import {
   House,
+  HouseLine,
   Plus,
   SquaresFour,
   UserCircle,
@@ -19,6 +20,13 @@ const DOCK_ITEMS = [
     href: "/dashboard",
     icon: House,
     isActive: (pathname: string) => pathname.startsWith("/dashboard"),
+  },
+  {
+    id: "households",
+    label: "Flats",
+    href: "/households",
+    icon: HouseLine,
+    isActive: (pathname: string) => pathname.startsWith("/households"),
   },
   {
     id: "pots",
@@ -57,7 +65,7 @@ export function MobileBottomNav() {
         <LayoutGroup id="rumi-mobile-bottom-nav">
           <nav
             aria-label="App mobile navigation"
-            className="grid flex-1 grid-cols-3 items-center rounded-full border border-white/22 p-1.5 backdrop-blur-2xl backdrop-saturate-[180%]"
+            className="grid flex-1 grid-cols-4 items-center rounded-full border border-white/22 p-1.5 backdrop-blur-2xl backdrop-saturate-[180%]"
             style={{
               background:
                 "linear-gradient(180deg, rgba(36, 40, 47, 0.78) 0%, rgba(16, 18, 22, 0.88) 100%)",

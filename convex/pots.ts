@@ -61,6 +61,9 @@ const potDocValidator = v.object({
   slug: v.string(),
   title: v.string(),
   hostelOrArea: v.optional(v.string()),
+  householdId: v.optional(v.id("households")),
+  householdSlug: v.optional(v.string()),
+  householdName: v.optional(v.string()),
   category: potCategoryValidator,
   creatorUserId: v.optional(v.string()),
   creatorName: v.string(),
@@ -96,6 +99,8 @@ const contributionDocValidator = v.object({
   novacDomain: v.optional(v.string()),
   refundReference: v.optional(v.string()),
   paidAt: v.optional(v.number()),
+  lastRemindedAt: v.optional(v.number()),
+  reminderCount: v.optional(v.number()),
 });
 
 export const listRecent = query({
@@ -257,6 +262,9 @@ export const createPot = mutation({
     slug: v.string(),
     title: v.string(),
     hostelOrArea: v.optional(v.string()),
+    householdId: v.optional(v.id("households")),
+    householdSlug: v.optional(v.string()),
+    householdName: v.optional(v.string()),
     category: potCategoryValidator,
     creatorUserId: v.optional(v.string()),
     creatorName: v.string(),
@@ -293,6 +301,9 @@ export const createPot = mutation({
       slug: args.slug,
       title: args.title,
       ...(args.hostelOrArea ? { hostelOrArea: args.hostelOrArea } : {}),
+      ...(args.householdId ? { householdId: args.householdId } : {}),
+      ...(args.householdSlug ? { householdSlug: args.householdSlug } : {}),
+      ...(args.householdName ? { householdName: args.householdName } : {}),
       category: args.category,
       ...(args.creatorUserId ? { creatorUserId: args.creatorUserId } : {}),
       creatorName: args.creatorName,
@@ -826,5 +837,201 @@ export const finalizePotRefunded = mutation({
       collectedAmount: 0,
     });
     return null;
+  },
+});
+
+const reminderDocValidator = v.object({
+  _id: v.id("paymentReminders"),
+  _creationTime: v.number(),
+  potId: v.id("pots"),
+  potSlug: v.string(),
+  potTitle: v.string(),
+  contributionId: v.optional(v.id("contributions")),
+  targetUserId: v.optional(v.string()),
+  targetEmail: v.optional(v.string()),
+  targetName: v.string(),
+  amountDue: v.number(),
+  sentByUserId: v.string(),
+  sentByName: v.string(),
+  channel: v.union(
+    v.literal("in_app"),
+    v.literal("whatsapp"),
+    v.literal("copy"),
+  ),
+  message: v.string(),
+  createdAt: v.number(),
+});
+
+export const recordPaymentReminder = mutation({
+  args: {
+    potId: v.id("pots"),
+    contributionIds: v.array(v.id("contributions")),
+    sentByUserId: v.string(),
+    sentByName: v.string(),
+    channel: v.union(
+      v.literal("in_app"),
+      v.literal("whatsapp"),
+      v.literal("copy"),
+    ),
+    message: v.string(),
+  },
+  returns: v.object({
+    remindedCount: v.number(),
+    remindedNames: v.array(v.string()),
+  }),
+  handler: async (ctx, args) => {
+    const pot = await ctx.db.get(args.potId);
+    if (!pot) throw new Error("Pot not found.");
+    if (pot.status !== "collecting") {
+      throw new Error("Reminders can only be sent for active collecting pots.");
+    }
+
+    const now = Date.now();
+    const remindedNames: string[] = [];
+
+    for (const contribId of args.contributionIds) {
+      const contrib = await ctx.db.get(contribId);
+      if (!contrib || contrib.potId !== args.potId) continue;
+      if (contrib.status === "paid" || contrib.status === "refunded") continue;
+
+      await ctx.db.patch(contrib._id, {
+        lastRemindedAt: now,
+        reminderCount: (contrib.reminderCount ?? 0) + 1,
+      });
+
+      await ctx.db.insert("paymentReminders", {
+        potId: pot._id,
+        potSlug: pot.slug,
+        potTitle: pot.title,
+        contributionId: contrib._id,
+        ...(contrib.claimedByUserId
+          ? { targetUserId: contrib.claimedByUserId }
+          : {}),
+        ...(contrib.roommateEmail
+          ? { targetEmail: contrib.roommateEmail.toLowerCase() }
+          : {}),
+        targetName: contrib.roommateName,
+        amountDue: contrib.expectedAmount,
+        sentByUserId: args.sentByUserId,
+        sentByName: args.sentByName,
+        channel: args.channel,
+        message: args.message,
+        createdAt: now,
+      });
+
+      remindedNames.push(contrib.roommateName);
+    }
+
+    return {
+      remindedCount: remindedNames.length,
+      remindedNames,
+    };
+  },
+});
+
+export const listRemindersByPot = query({
+  args: {
+    potId: v.id("pots"),
+    limit: v.optional(v.number()),
+  },
+  returns: v.array(reminderDocValidator),
+  handler: async (ctx, args) => {
+    const cap = Math.min(Math.max(args.limit ?? 20, 1), 50);
+    return await ctx.db
+      .query("paymentReminders")
+      .withIndex("by_potId", (q) => q.eq("potId", args.potId))
+      .order("desc")
+      .take(cap);
+  },
+});
+
+export const listPendingForUser = query({
+  args: {
+    userId: v.string(),
+    email: v.optional(v.string()),
+  },
+  returns: v.array(
+    v.object({
+      contributionId: v.id("contributions"),
+      potId: v.id("pots"),
+      potSlug: v.string(),
+      potTitle: v.string(),
+      householdName: v.optional(v.string()),
+      organizerName: v.string(),
+      expectedAmount: v.number(),
+      status: contributionStatusValidator,
+      lastRemindedAt: v.optional(v.number()),
+      reminderCount: v.number(),
+      latestReminderMessage: v.optional(v.string()),
+      latestReminderSender: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const byUser = args.userId
+      ? await ctx.db
+          .query("contributions")
+          .withIndex("by_claimedByUserId", (q) =>
+            q.eq("claimedByUserId", args.userId),
+          )
+          .take(60)
+      : [];
+
+    const normalizedEmail = args.email?.trim().toLowerCase() ?? "";
+    const byEmail = normalizedEmail
+      ? await ctx.db
+          .query("contributions")
+          .withIndex("by_roommateEmail", (q) =>
+            q.eq("roommateEmail", normalizedEmail),
+          )
+          .take(60)
+      : [];
+
+    const seen = new Set<string>();
+    const combined = [];
+    for (const c of [...byUser, ...byEmail]) {
+      const key = String(c._id);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (c.status === "paid" || c.status === "refunded") continue;
+      combined.push(c);
+    }
+
+    const items = [];
+    for (const c of combined) {
+      const pot = await ctx.db.get(c.potId);
+      if (!pot || pot.status !== "collecting") continue;
+
+      const potReminders = await ctx.db
+        .query("paymentReminders")
+        .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+        .order("desc")
+        .take(15);
+
+      const latestReminder = potReminders.find(
+        (r) =>
+          r.contributionId === c._id ||
+          (Boolean(args.userId) && r.targetUserId === args.userId) ||
+          (Boolean(normalizedEmail) &&
+            r.targetEmail?.toLowerCase() === normalizedEmail),
+      );
+
+      items.push({
+        contributionId: c._id,
+        potId: pot._id,
+        potSlug: pot.slug,
+        potTitle: pot.title,
+        ...(pot.householdName ? { householdName: pot.householdName } : {}),
+        organizerName: pot.creatorName,
+        expectedAmount: c.expectedAmount,
+        status: c.status,
+        ...(c.lastRemindedAt ? { lastRemindedAt: c.lastRemindedAt } : {}),
+        reminderCount: c.reminderCount ?? 0,
+        ...(latestReminder ? { latestReminderMessage: latestReminder.message } : {}),
+        ...(latestReminder ? { latestReminderSender: latestReminder.sentByName } : {}),
+      });
+    }
+
+    items.sort((a, b) => (b.lastRemindedAt ?? 0) - (a.lastRemindedAt ?? 0));
+    return items;
   },
 });
