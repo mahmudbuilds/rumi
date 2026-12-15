@@ -191,10 +191,10 @@ export function RevolutHero() {
           }}
         />
 
-        {/* Foreground Stage: Flex column on mobile guarantees zero overlap; absolute top copy on sm+ keeps cards anchored cleanly inside 100dvh */}
-        <div className="relative z-10 flex h-full flex-col justify-between sm:block">
+        {/* Foreground Stage: Centered flex column on mobile keeps copy and cards tightly paired without overlap; absolute top copy on sm+ keeps cards anchored cleanly inside 100dvh */}
+        <div className="relative z-10 flex h-full flex-col justify-center gap-5 pt-[calc(env(safe-area-inset-top)+72px)] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:block sm:pt-0 sm:pb-0">
           {/* Top Copy Zone (State 0 & State 1) */}
-          <div className="relative shrink-0 pt-[calc(env(safe-area-inset-top)+72px)] sm:absolute sm:inset-x-0 sm:top-0 sm:z-20 sm:pt-[92px] lg:pt-[102px]">
+          <div className="relative shrink-0 sm:absolute sm:inset-x-0 sm:top-0 sm:z-20 sm:pt-[92px] lg:pt-[102px]">
             {/* State 0: Left-Aligned White Display Hero Copy */}
             <motion.div
               aria-hidden={expandedInteractive}
@@ -239,7 +239,7 @@ export function RevolutHero() {
             {/* State 1: Centered Dark Display Header on White Canvas */}
             <motion.div
               aria-hidden={!expandedInteractive}
-              className={`absolute inset-x-0 top-0 mx-auto max-w-[760px] px-5 pt-[calc(env(safe-area-inset-top)+72px)] text-center sm:px-8 sm:pt-[86px] lg:pt-[94px] ${
+              className={`absolute inset-0 mx-auto flex max-w-[760px] flex-col justify-center px-5 text-center sm:inset-x-0 sm:top-0 sm:bottom-auto sm:block sm:px-8 sm:pt-[86px] lg:pt-[94px] ${
                 expandedInteractive ? "pointer-events-auto" : "pointer-events-none"
               }`}
               style={{
@@ -268,11 +268,11 @@ export function RevolutHero() {
           </div>
 
           {/* Bottom Card Stage: Responsive 1-to-3 Roommate Card Transformation */}
-          <div className="pointer-events-none relative flex flex-1 items-end justify-center pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:absolute sm:inset-x-0 sm:bottom-0 sm:z-10 sm:pb-6 lg:pb-8">
+          <div className="pointer-events-none relative flex shrink-0 items-end justify-center sm:absolute sm:inset-x-0 sm:bottom-0 sm:z-10 sm:pb-6 lg:pb-8">
             <div className="relative flex items-end justify-center gap-2.5 sm:gap-5 lg:gap-7">
               {/* LEFT FLANKING CARD (Visible on mobile as a crisp edge-peek & full on tablet/desktop) */}
               <motion.div
-                className="relative h-[min(32dvh,260px)] w-[min(45vw,178px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
+                className="relative h-[min(39dvh,328px)] w-[min(45vw,182px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
                 style={{
                   opacity: leftCardOpacity,
                   x: leftCardX,
@@ -333,7 +333,7 @@ export function RevolutHero() {
 
               {/* CENTER HERO CARD */}
               <motion.div
-                className="relative z-10 h-[min(36dvh,292px)] w-[min(64vw,246px)] shrink-0 will-change-transform sm:h-[min(45dvh,368px)] sm:w-auto sm:aspect-[720/1016] lg:h-[min(47dvh,396px)]"
+                className="relative z-10 h-[min(44dvh,368px)] w-[min(65vw,258px)] shrink-0 will-change-transform sm:h-[min(45dvh,368px)] sm:w-auto sm:aspect-[720/1016] lg:h-[min(47dvh,396px)]"
                 style={{
                   transformOrigin: "50% 100%",
                   scale: centerCardScale,
@@ -431,7 +431,7 @@ export function RevolutHero() {
 
               {/* RIGHT FLANKING CARD */}
               <motion.div
-                className="relative h-[min(32dvh,260px)] w-[min(45vw,178px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
+                className="relative h-[min(39dvh,328px)] w-[min(45vw,182px)] shrink-0 overflow-hidden rounded-[22px] shadow-[0_18px_44px_rgba(25,28,31,0.16)] will-change-transform sm:h-[min(41dvh,332px)] sm:w-auto sm:aspect-[720/1016] sm:rounded-[24px] lg:h-[min(43dvh,364px)]"
                 style={{
                   opacity: rightCardOpacity,
                   x: rightCardX,
