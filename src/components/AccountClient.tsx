@@ -36,7 +36,11 @@ function MemberPotsList({
   email: string;
   userId: string;
 }) {
-  const pots = useQuery(api.pots.listRecent, { limit: 50 });
+  const pots = useQuery(api.pots.listRecent, {
+    limit: 50,
+    includeArchived: true,
+  });
+  const [showArchived, setShowArchived] = useState(false);
 
   if (!pots) {
     return (
@@ -48,7 +52,7 @@ function MemberPotsList({
     );
   }
 
-  const mine = pots.filter(({ pot, participantUserIds }) => {
+  const allMine = pots.filter(({ pot, participantUserIds }) => {
     const isCreator =
       (Boolean(userId) && pot.creatorUserId === userId) ||
       (Boolean(email) && pot.creatorEmail.toLowerCase() === email.toLowerCase());
@@ -56,7 +60,11 @@ function MemberPotsList({
     return isCreator || isParticipant;
   });
 
-  if (mine.length === 0) {
+  const activeMine = allMine.filter(({ pot }) => pot.archivedAt === undefined);
+  const archivedMine = allMine.filter(({ pot }) => pot.archivedAt !== undefined);
+  const visible = showArchived ? allMine : activeMine;
+
+  if (allMine.length === 0) {
     return (
       <div className="rounded-2xl bg-[#F5F6F8] p-6 text-center">
         <p className="text-sm font-medium text-[#191C1F]">
@@ -74,39 +82,79 @@ function MemberPotsList({
   }
 
   return (
-    <div className="space-y-2.5">
-      {mine.map(({ pot, paidCount, totalContributors }) => (
-        <Link
-          key={pot._id}
-          href={`/pot/${pot.slug}`}
-          className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#F5F6F8] p-3.5 transition-[border-color,background-color,transform] duration-150 active:scale-[0.985] sm:p-4 [@media(hover:hover)]:hover:border-black/20 [@media(hover:hover)]:hover:bg-white"
-        >
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-display text-sm font-bold text-[#191C1F]">
-              {pot.title}
-            </div>
-            <div className="mt-0.5 truncate text-xs text-[#656B72]">
-              {paidCount}/{totalContributors} paid ·{" "}
-              {formatRelativeTime(pot.createdAt)}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            <div className="text-right">
-              <div className="font-display tabular-nums text-sm font-bold text-[#191C1F]">
-                {formatNgn(pot.collectedAmount)}
+    <div className="space-y-3">
+      {archivedMine.length > 0 && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-[#656B72]">
+            {activeMine.length} active · {archivedMine.length} archived
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowArchived((prev) => !prev)}
+            className="rounded-full bg-[#F5F6F8] px-3 py-1 text-[11px] font-semibold text-[#191C1F] transition hover:bg-black/10"
+          >
+            {showArchived
+              ? "Hide archived"
+              : `Show archived (${archivedMine.length})`}
+          </button>
+        </div>
+      )}
+
+      {visible.length === 0 ? (
+        <div className="rounded-2xl bg-[#F5F6F8] p-5 text-center text-xs text-[#656B72]">
+          All of your pots are archived. Toggle{" "}
+          <button
+            type="button"
+            onClick={() => setShowArchived(true)}
+            className="font-semibold text-[#191C1F] underline underline-offset-2"
+          >
+            Show archived
+          </button>{" "}
+          to view receipts and meter tokens.
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {visible.map(({ pot, paidCount, totalContributors }) => (
+            <Link
+              key={pot._id}
+              href={`/pot/${pot.slug}`}
+              className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#F5F6F8] p-3.5 transition-[border-color,background-color,transform] duration-150 active:scale-[0.985] sm:p-4 [@media(hover:hover)]:hover:border-black/20 [@media(hover:hover)]:hover:bg-white"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate font-display text-sm font-bold text-[#191C1F]">
+                    {pot.title}
+                  </span>
+                  {pot.archivedAt !== undefined && (
+                    <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-[#656B72]">
+                      Archived
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate text-xs text-[#656B72]">
+                  {paidCount}/{totalContributors} paid ·{" "}
+                  {formatRelativeTime(pot.createdAt)}
+                </div>
               </div>
-              <div className="text-[11px] capitalize text-[#656B72]">
-                {pot.status}
+              <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+                <div className="text-right">
+                  <div className="font-display tabular-nums text-sm font-bold text-[#191C1F]">
+                    {formatNgn(pot.collectedAmount)}
+                  </div>
+                  <div className="text-[11px] capitalize text-[#656B72]">
+                    {pot.status}
+                  </div>
+                </div>
+                <ArrowRight
+                  size={15}
+                  weight="bold"
+                  className="hidden text-[#656B72] min-[380px]:block"
+                />
               </div>
-            </div>
-            <ArrowRight
-              size={15}
-              weight="bold"
-              className="hidden text-[#656B72] min-[380px]:block"
-            />
-          </div>
-        </Link>
-      ))}
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

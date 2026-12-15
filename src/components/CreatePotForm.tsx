@@ -410,7 +410,6 @@ export function CreatePotForm() {
       customAmount: 4000,
     },
   ]);
-  const [organizerEdited, setOrganizerEdited] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -424,7 +423,20 @@ export function CreatePotForm() {
   const handleSelectHousehold = useCallback(
     (hh: SelectedHouseholdInfo | null) => {
       setSelectedHousehold(hh);
-      if (!hh) return;
+      if (!hh) {
+        setRoommates((prev) => {
+          const count = Math.max(1, prev.length);
+          const shares = computeEqualShares(targetAmount, count);
+          return Array.from({ length: count }, (_, idx) => ({
+            id: idx === 0 ? "r1" : `r-${idx + 1}`,
+            name: idx === 0 ? clerkFullName : "",
+            email: idx === 0 ? clerkPrimaryEmail : "",
+            phone: "",
+            customAmount: shares[idx] ?? 0,
+          }));
+        });
+        return;
+      }
 
       const normalizedMe = clerkPrimaryEmail.trim().toLowerCase();
       const sorted = [...hh.members].sort((a, b) => {
@@ -441,7 +453,6 @@ export function CreatePotForm() {
 
       const nextCount = Math.max(1, sorted.length);
       const shares = computeEqualShares(targetAmount, nextCount);
-      setOrganizerEdited(true);
       setRoommates(
         sorted.map((m, idx) => ({
           id: idx === 0 ? "r1" : `hh-${m._id}`,
@@ -457,11 +468,11 @@ export function CreatePotForm() {
   );
 
   const displayRoommates = useMemo(() => {
-    if (organizerEdited || (!clerkFullName && !clerkPrimaryEmail)) {
+    if (!clerkFullName && !clerkPrimaryEmail) {
       return roommates;
     }
     return roommates.map((row, idx) =>
-      idx === 0 && row.id === "r1"
+      idx === 0
         ? {
             ...row,
             name: row.name || clerkFullName,
@@ -469,7 +480,7 @@ export function CreatePotForm() {
           }
         : row,
     );
-  }, [roommates, organizerEdited, clerkFullName, clerkPrimaryEmail]);
+  }, [roommates, clerkFullName, clerkPrimaryEmail]);
 
   useEffect(() => {
     let active = true;
@@ -730,9 +741,9 @@ export function CreatePotForm() {
     setRoommates((prev) => prev.filter((r) => r.id !== id));
   };
 
-  const adjustRoommateCount = (delta: number) => {
+  const setRoommateCount = (targetCount: number) => {
     setRoommates((prev) => {
-      const nextCount = Math.min(25, Math.max(1, prev.length + delta));
+      const nextCount = Math.min(25, Math.max(1, targetCount));
       if (nextCount === prev.length) return prev;
       if (nextCount > prev.length) {
         const added = Array.from({ length: nextCount - prev.length }, (_, i) => ({
@@ -748,27 +759,17 @@ export function CreatePotForm() {
     });
   };
 
+  const adjustRoommateCount = (delta: number) => {
+    setRoommateCount(roommates.length + delta);
+  };
+
   const updateRoommate = (
     id: string,
     field: keyof RoommateRow,
     value: string | number,
   ) => {
-    if (id === "r1" && (field === "name" || field === "email")) {
-      setOrganizerEdited(true);
-    }
     setRoommates((prev) =>
-      prev.map((r) => {
-        if (r.id !== id) return r;
-        const base =
-          id === "r1" && !organizerEdited
-            ? {
-                ...r,
-                name: r.name || clerkFullName,
-                email: r.email || clerkPrimaryEmail,
-              }
-            : r;
-        return { ...base, [field]: value };
-      }),
+      prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)),
     );
   };
 
@@ -1645,7 +1646,8 @@ export function CreatePotForm() {
                   3. Split &amp; invite roommates
                 </h2>
                 <p className="mt-0.5 text-xs text-[#656B72]">
-                  Pick how many people are splitting — no emails needed upfront.
+                  Just pick how many people are splitting — no names or emails
+                  needed.
                 </p>
               </div>
 
@@ -1707,7 +1709,7 @@ export function CreatePotForm() {
                   </div>
                   <p className="mt-0.5 text-[11px] leading-relaxed text-[#475569]">
                     Roommates open the pot link, sign in, and claim an open slot
-                    when they pay. Add optional nicknames below if you like.
+                    with their own account when they pay.
                   </p>
                 </div>
               </div>
@@ -1744,23 +1746,101 @@ export function CreatePotForm() {
               </div>
             </div>
 
-            <div className="mt-4 space-y-2.5">
-              {displayRoommates.map((row, idx) => {
-                const isOrganizerSlot = idx === 0;
-                return (
-                  <div
-                    key={row.id}
-                    className={`grid items-center gap-2.5 rounded-2xl border p-3.5 sm:grid-cols-12 sm:p-3 [&>*]:min-w-0 ${
-                      isOrganizerSlot
-                        ? "border-[#191C1F]/12 bg-[#F9FAFB]"
-                        : "border-black/[0.06] bg-[#F5F6F8]"
-                    }`}
-                  >
-                    {/* Mobile Row Header */}
-                    <div className="flex items-center justify-between sm:hidden">
-                      <div className="flex items-center gap-2">
+            {/* Quick-pick people count chips */}
+            {!selectedHousehold && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] font-medium text-[#656B72]">
+                  Quick split:
+                </span>
+                {[2, 3, 4, 5, 6].map((count) => {
+                  const active = roommates.length === count;
+                  return (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => setRoommateCount(count)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                        active
+                          ? "bg-[#191C1F] text-white"
+                          : "bg-[#F5F6F8] text-[#525860] hover:bg-black/10 hover:text-[#191C1F]"
+                      }`}
+                    >
+                      {count} people
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Split Breakdown */}
+            {splitMode === "equal" && !selectedHousehold ? (
+              <div className="mt-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#191C1F]/12 bg-[#F9FAFB] px-4 py-3.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="shrink-0 rounded-full bg-[#191C1F] px-2.5 py-1 text-[11px] font-semibold text-white">
+                      You · Organizer
+                    </span>
+                    <span className="truncate text-xs font-semibold text-[#191C1F]">
+                      {displayRoommates[0]?.name || clerkFullName || "Your share"}
+                    </span>
+                  </div>
+                  <span className="shrink-0 font-mono text-sm font-bold text-[#191C1F]">
+                    {formatNgn(equalShares[0] ?? 0)}
+                  </span>
+                </div>
+
+                {roommates.length > 1 && (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#F5F6F8] px-4 py-3.5">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#525860]">
+                          {roommates.length - 1}{" "}
+                          {roommates.length - 1 === 1
+                            ? "Open Invite Slot"
+                            : "Open Invite Slots"}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#656B72]">
+                        Roommates claim a slot automatically when they open your
+                        share link.
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right font-mono text-sm font-bold text-[#191C1F]">
+                      {(() => {
+                        const others = equalShares.slice(1);
+                        const minShare = Math.min(...others);
+                        const maxShare = Math.max(...others);
+                        return minShare === maxShare
+                          ? formatNgn(minShare)
+                          : `${formatNgn(minShare)}–${formatNgn(maxShare)}`;
+                      })()}
+                      <span className="block font-sans text-[10.5px] font-normal text-[#656B72]">
+                        per roommate
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {displayRoommates.map((row, idx) => {
+                  const isOrganizerSlot = idx === 0;
+                  const slotTitle = isOrganizerSlot
+                    ? row.name || clerkFullName || "Your share"
+                    : row.name.trim() || `Open Slot #${idx + 1}`;
+
+                  return (
+                    <div
+                      key={row.id}
+                      className={`flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border p-3.5 sm:flex-nowrap sm:p-3 ${
+                        isOrganizerSlot
+                          ? "border-[#191C1F]/12 bg-[#F9FAFB]"
+                          : "border-black/[0.06] bg-[#F5F6F8]"
+                      }`}
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                             isOrganizerSlot
                               ? "bg-[#191C1F] text-white"
                               : "bg-white text-[#525860]"
@@ -1768,113 +1848,75 @@ export function CreatePotForm() {
                         >
                           {isOrganizerSlot
                             ? "You · Organizer"
-                            : `Open Slot #${idx + 1}`}
+                            : row.name.trim()
+                              ? "Member"
+                              : `Slot #${idx + 1}`}
+                        </span>
+                        <span className="truncate text-xs font-semibold text-[#191C1F]">
+                          {slotTitle}
                         </span>
                       </div>
-                      {!isOrganizerSlot && (
-                        <button
-                          type="button"
-                          disabled={roommates.length <= 1}
-                          onClick={() => removeRoommate(row.id)}
-                          aria-label={`Remove share slot ${idx + 1}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-full text-[#656B72] transition active:bg-[#FDECEC] active:text-[#B42318] disabled:opacity-30"
-                        >
-                          <Trash size={15} weight="bold" />
-                        </button>
-                      )}
-                    </div>
 
-                    {/* Desktop Slot Badge */}
-                    <div className="hidden sm:col-span-3 sm:flex sm:items-center">
-                      <span
-                        className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                          isOrganizerSlot
-                            ? "bg-[#191C1F] text-white"
-                            : "bg-white text-[#525860]"
-                        }`}
-                      >
-                        {isOrganizerSlot
-                          ? "You · Organizer"
-                          : `Open Slot #${idx + 1}`}
-                      </span>
-                    </div>
-
-                    {/* Name / Optional Nickname */}
-                    <div className="sm:col-span-5">
-                      <input
-                        type="text"
-                        required={isOrganizerSlot}
-                        placeholder={
-                          isOrganizerSlot
-                            ? "Your name"
-                            : "Optional nickname (e.g. Tunde or Room 2)"
-                        }
-                        value={row.name}
-                        onChange={(e) =>
-                          updateRoommate(row.id, "name", e.target.value)
-                        }
-                        className="min-h-[44px] w-full rounded-xl border border-black/10 bg-white px-3 py-2 text-base text-[#191C1F] outline-none focus:border-[#191C1F] sm:min-h-0 sm:text-xs"
-                      />
-                    </div>
-
-                    {/* Share Amount */}
-                    <div className="sm:col-span-3">
-                      {splitMode === "equal" ? (
-                        <div className="flex min-h-[40px] items-center justify-between rounded-xl bg-white/85 px-3 py-2 font-mono text-sm font-semibold text-[#191C1F] sm:min-h-0 sm:justify-end sm:text-xs">
-                          <span className="font-sans text-xs font-normal text-[#656B72] sm:hidden">
-                            Share
+                      <div className="flex w-full items-center justify-end gap-2 sm:w-auto">
+                        {splitMode === "equal" ? (
+                          <span className="rounded-xl bg-white/85 px-3 py-1.5 font-mono text-xs font-semibold text-[#191C1F]">
+                            {formatNgn(equalShares[idx] ?? 0)}
                           </span>
-                          <span>{formatNgn(equalShares[idx] ?? 0)}</span>
-                        </div>
-                      ) : (
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min={1}
-                          required
-                          value={row.customAmount}
-                          onChange={(e) =>
-                            updateRoommate(
-                              row.id,
-                              "customAmount",
-                              Number(e.target.value),
-                            )
-                          }
-                          className="min-h-[44px] w-full rounded-xl border border-black/10 bg-white px-3 py-2 font-mono text-base text-[#191C1F] outline-none focus:border-[#191C1F] sm:min-h-0 sm:text-xs"
-                        />
-                      )}
-                    </div>
+                        ) : (
+                          <div className="relative w-full sm:w-36">
+                            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-xs text-[#656B72]">
+                              ₦
+                            </span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              required
+                              aria-label={`Custom share amount for ${slotTitle}`}
+                              value={row.customAmount}
+                              onChange={(e) =>
+                                updateRoommate(
+                                  row.id,
+                                  "customAmount",
+                                  Number(e.target.value),
+                                )
+                              }
+                              className="min-h-[42px] w-full rounded-xl border border-black/10 bg-white py-2 pl-7 pr-3 font-mono text-sm text-[#191C1F] outline-none focus:border-[#191C1F] sm:min-h-0 sm:text-xs"
+                            />
+                          </div>
+                        )}
 
-                    {/* Desktop Remove */}
-                    <div className="hidden justify-end sm:col-span-1 sm:flex">
-                      {!isOrganizerSlot && (
-                        <button
-                          type="button"
-                          disabled={roommates.length <= 1}
-                          onClick={() => removeRoommate(row.id)}
-                          aria-label={`Remove share slot ${idx + 1}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-full text-[#656B72] transition hover:bg-[#FDECEC] hover:text-[#B42318] disabled:opacity-30"
-                        >
-                          <Trash size={15} weight="bold" />
-                        </button>
-                      )}
+                        {!isOrganizerSlot && (
+                          <button
+                            type="button"
+                            disabled={roommates.length <= 1}
+                            onClick={() => removeRoommate(row.id)}
+                            aria-label={`Remove share slot ${idx + 1}`}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#656B72] transition hover:bg-[#FDECEC] hover:text-[#B42318] disabled:opacity-30"
+                          >
+                            <Trash size={15} weight="bold" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.06] pt-4">
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={roommates.length >= 25}
-                  onClick={addRoommate}
-                  className="rumi-pill-outline min-h-[38px] px-4 py-2 text-xs disabled:opacity-40"
-                >
-                  <Plus size={14} weight="bold" />
-                  <span>Add Share Slot</span>
-                </button>
+                {(splitMode === "custom" || selectedHousehold) && (
+                  <button
+                    type="button"
+                    disabled={roommates.length >= 25}
+                    onClick={addRoommate}
+                    className="rumi-pill-outline min-h-[38px] px-4 py-2 text-xs disabled:opacity-40"
+                  >
+                    <Plus size={14} weight="bold" />
+                    <span>Add Open Slot</span>
+                  </button>
+                )}
 
                 {splitMode === "custom" && customDiff !== 0 && (
                   <button

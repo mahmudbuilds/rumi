@@ -43,6 +43,7 @@ const householdPotSummaryValidator = v.object({
   paidCount: v.number(),
   totalContributors: v.number(),
   token: v.optional(v.string()),
+  archivedAt: v.optional(v.number()),
 });
 
 export const listForUser = query({
@@ -111,14 +112,16 @@ export const listForUser = query({
         .take(100);
 
       const activePotCount = pots.filter(
-        (p) => p.status === "collecting" || p.status === "fulfilling",
+        (p) =>
+          p.archivedAt === undefined &&
+          (p.status === "collecting" || p.status === "fulfilling"),
       ).length;
       const fulfilledPotCount = pots.filter(
         (p) => p.status === "fulfilled",
       ).length;
       const totalPooled = pots.reduce((sum, p) => sum + p.collectedAmount, 0);
       const totalOutstanding = pots
-        .filter((p) => p.status === "collecting")
+        .filter((p) => p.archivedAt === undefined && p.status === "collecting")
         .reduce(
           (sum, p) => sum + Math.max(0, p.targetAmount - p.collectedAmount),
           0,
@@ -200,19 +203,22 @@ export const getBySlug = query({
         paidCount,
         totalContributors: contribs.length,
         ...(pot.fulfillment?.token ? { token: pot.fulfillment.token } : {}),
+        ...(pot.archivedAt !== undefined ? { archivedAt: pot.archivedAt } : {}),
       });
     }
 
     const totalTarget = rawPots.reduce((sum, p) => sum + p.targetAmount, 0);
     const totalPooled = rawPots.reduce((sum, p) => sum + p.collectedAmount, 0);
     const totalOutstanding = rawPots
-      .filter((p) => p.status === "collecting")
+      .filter((p) => p.archivedAt === undefined && p.status === "collecting")
       .reduce(
         (sum, p) => sum + Math.max(0, p.targetAmount - p.collectedAmount),
         0,
       );
     const collectingCount = rawPots.filter(
-      (p) => p.status === "collecting" || p.status === "fulfilling",
+      (p) =>
+        p.archivedAt === undefined &&
+        (p.status === "collecting" || p.status === "fulfilling"),
     ).length;
     const fulfilledCount = rawPots.filter(
       (p) => p.status === "fulfilled",
@@ -519,5 +525,105 @@ export const removeMember = mutation({
 
     await ctx.db.delete(args.memberId);
     return null;
+  },
+});
+
+export const deleteHousehold = mutation({
+  args: {
+    householdId: v.id("households"),
+    actorUserId: v.string(),
+    actorEmail: v.string(),
+  },
+  returns: v.object({
+    deleted: v.boolean(),
+    name: v.string(),
+    unlinkedPotCount: v.number(),
+  }),
+  handler: async (ctx, args) => {
+    const household = await ctx.db.get(args.householdId);
+    if (!household) throw new Error("Household not found.");
+
+    const members = await ctx.db
+      .query("householdMembers")
+      .withIndex("by_householdId", (q) => q.eq("householdId", args.householdId))
+      .take(100);
+
+    const normalizedActorEmail = args.actorEmail.trim().toLowerCase();
+    const isAdmin =
+      household.creatorUserId === args.actorUserId ||
+      members.some(
+        (m) =>
+          m.role === "admin" &&
+          (m.userId === args.actorUserId ||
+            (Boolean(normalizedActorEmail) &&
+              m.email?.toLowerCase() === normalizedActorEmail)),
+      );
+
+    if (!isAdmin) {
+      throw new Error("Only a household admin can delete this household.");
+    }
+
+    const pots = await ctx.db
+      .query("pots")
+      .withIndex("by_householdId", (q) => q.eq("householdId", args.householdId))
+      .take(200);
+
+    const blockingPots: string[] = [];
+    for (const pot of pots) {
+      if (pot.status === "fulfilling" || pot.status === "refunding") {
+        blockingPots.push(pot.title);
+        continue;
+      }
+
+      if (pot.status === "collecting") {
+        if (pot.collectedAmount > 0) {
+          blockingPots.push(pot.title);
+          continue;
+        }
+        const contribs = await ctx.db
+          .query("contributions")
+          .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+          .take(100);
+        if (
+          contribs.some(
+            (c) =>
+              c.status === "paid" ||
+              c.status === "initiated" ||
+              c.paidAmount > 0,
+          )
+        ) {
+          blockingPots.push(pot.title);
+        }
+      }
+    }
+
+    if (blockingPots.length > 0) {
+      throw new Error(
+        `Finish or refund ${blockingPots.length} active funded ${
+          blockingPots.length === 1 ? "pot" : "pots"
+        } before deleting this household (${blockingPots.slice(0, 2).join(", ")}${
+          blockingPots.length > 2 ? ", ..." : ""
+        }).`,
+      );
+    }
+
+    for (const pot of pots) {
+      await ctx.db.patch(pot._id, {
+        householdId: undefined,
+        householdSlug: undefined,
+      });
+    }
+
+    for (const member of members) {
+      await ctx.db.delete(member._id);
+    }
+
+    await ctx.db.delete(args.householdId);
+
+    return {
+      deleted: true,
+      name: household.name,
+      unlinkedPotCount: pots.length,
+    };
   },
 });

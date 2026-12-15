@@ -11,10 +11,10 @@ import {
   CheckCircle,
   HouseLine,
   Key,
+  LinkSimple,
   LockKey,
   MapPin,
   Plus,
-  Trash,
   UsersThree,
   WarningCircle,
   X,
@@ -24,12 +24,6 @@ import { formatNgn } from "@/lib/format";
 import { useConvexConfigured } from "./ConvexClientProvider";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
-
-interface DraftMember {
-  id: string;
-  name: string;
-  email: string;
-}
 
 function HouseholdsLiveContent({
   userId,
@@ -47,10 +41,6 @@ function HouseholdsLiveContent({
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [area, setArea] = useState("");
-  const [members, setMembers] = useState<DraftMember[]>([
-    { id: "m-1", name: "", email: "" },
-    { id: "m-2", name: "", email: "" },
-  ]);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -58,28 +48,6 @@ function HouseholdsLiveContent({
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [joinSuccess, setJoinSuccess] = useState<string | null>(null);
-
-  const addDraftMember = () => {
-    setMembers((prev) =>
-      prev.length >= 24
-        ? prev
-        : [...prev, { id: `m-${Date.now()}-${prev.length}`, name: "", email: "" }],
-    );
-  };
-
-  const removeDraftMember = (id: string) => {
-    setMembers((prev) => prev.filter((m) => m.id !== id));
-  };
-
-  const updateDraftMember = (
-    id: string,
-    field: "name" | "email",
-    value: string,
-  ) => {
-    setMembers((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, [field]: value } : m)),
-    );
-  };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,12 +60,6 @@ function HouseholdsLiveContent({
         body: JSON.stringify({
           name,
           area: area || undefined,
-          initialMembers: members
-            .filter((m) => m.name.trim())
-            .map((m) => ({
-              name: m.name.trim(),
-              email: m.email.trim() || undefined,
-            })),
         }),
       });
       const json = await res.json();
@@ -242,63 +204,18 @@ function HouseholdsLiveContent({
                 </div>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold text-[#191C1F]">
-                      Add roommates now (optional)
-                    </div>
-                    <p className="text-[11px] text-[#656B72]">
-                      Roommates can also join anytime using your household
-                      invite link or code.
-                    </p>
+              <div className="flex items-start gap-2.5 rounded-2xl border border-[#0075EB]/15 bg-[#F2F7FF] px-4 py-3.5 text-xs text-[#384654]">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#191C1F] text-white">
+                  <LinkSimple size={14} weight="bold" />
+                </span>
+                <div>
+                  <div className="font-display font-bold text-[#191C1F]">
+                    Invite roommates with one link — no emails needed
                   </div>
-                  <button
-                    type="button"
-                    onClick={addDraftMember}
-                    className="rumi-pill-outline min-h-[34px] px-3 py-1 text-xs"
-                  >
-                    <Plus size={13} weight="bold" />
-                    <span>Add row</span>
-                  </button>
-                </div>
-
-                <div className="mt-3 space-y-2.5">
-                  {members.map((m, idx) => (
-                    <div
-                      key={m.id}
-                      className="grid items-center gap-2 rounded-2xl bg-[#F5F6F8] p-3 sm:grid-cols-12"
-                    >
-                      <input
-                        type="text"
-                        value={m.name}
-                        onChange={(e) =>
-                          updateDraftMember(m.id, "name", e.target.value)
-                        }
-                        placeholder={`Roommate ${idx + 1} name`}
-                        className="min-h-[42px] rounded-xl border border-black/10 bg-white px-3 py-2 text-sm text-[#191C1F] outline-none focus:border-[#191C1F] sm:col-span-5 sm:min-h-0 sm:text-xs"
-                      />
-                      <input
-                        type="email"
-                        value={m.email}
-                        onChange={(e) =>
-                          updateDraftMember(m.id, "email", e.target.value)
-                        }
-                        placeholder="Email (optional — links their account)"
-                        className="min-h-[42px] rounded-xl border border-black/10 bg-white px-3 py-2 text-sm text-[#191C1F] outline-none focus:border-[#191C1F] sm:col-span-6 sm:min-h-0 sm:text-xs"
-                      />
-                      <div className="flex justify-end sm:col-span-1">
-                        <button
-                          type="button"
-                          onClick={() => removeDraftMember(m.id)}
-                          aria-label="Remove roommate row"
-                          className="flex h-8 w-8 items-center justify-center rounded-full text-[#656B72] hover:bg-[#FDECEC] hover:text-[#B42318]"
-                        >
-                          <Trash size={14} weight="bold" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-[#475569]">
+                    We&apos;ll generate a 6-character code and WhatsApp invite
+                    link immediately so your flatmates can join in one tap.
+                  </p>
                 </div>
               </div>
 

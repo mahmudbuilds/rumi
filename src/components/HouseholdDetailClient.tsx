@@ -2,11 +2,12 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, useUser } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import { motion } from "motion/react";
 import {
+  Archive,
   ArrowLeft,
   ArrowRight,
   Bank,
@@ -34,7 +35,7 @@ import { PotQrModal } from "./PotQrModal";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
-type StatusFilter = "all" | "collecting" | "fulfilled" | "refunded";
+type StatusFilter = "all" | "collecting" | "fulfilled" | "refunded" | "archived";
 
 export function HouseholdDetailClient({ slug }: { slug: string }) {
   const convexConfigured = useConvexConfigured();
@@ -54,6 +55,7 @@ export function HouseholdDetailClient({ slug }: { slug: string }) {
 }
 
 function HouseholdDetailContent({ slug }: { slug: string }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const createdParam = searchParams.get("created") === "1";
   const { isSignedIn, userId } = useAuth();
@@ -72,6 +74,8 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
   const [memberPhone, setMemberPhone] = useState("");
   const [savingMember, setSavingMember] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [deletingHousehold, setDeletingHousehold] = useState(false);
+  const [confirmDeleteHousehold, setConfirmDeleteHousehold] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
 
@@ -84,10 +88,19 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
     setTimeout(() => setCopiedKey(null), 1600);
   };
 
+  const archivedPotsCount = useMemo(() => {
+    if (!data) return 0;
+    return data.pots.filter((p) => p.archivedAt !== undefined).length;
+  }, [data]);
+
   const filteredPots = useMemo(() => {
     if (!data) return [];
-    if (statusFilter === "all") return data.pots;
-    return data.pots.filter((p) => p.status === statusFilter);
+    if (statusFilter === "archived") {
+      return data.pots.filter((p) => p.archivedAt !== undefined);
+    }
+    const active = data.pots.filter((p) => p.archivedAt === undefined);
+    if (statusFilter === "all") return active;
+    return active.filter((p) => p.status === statusFilter);
   }, [data, statusFilter]);
 
   if (data === undefined) {
@@ -226,6 +239,36 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
       setActionError("Network error while removing member.");
     } finally {
       setRemovingId(null);
+    }
+  };
+
+  const blockingPots = pots.filter(
+    (p) =>
+      p.status === "fulfilling" ||
+      p.status === "refunding" ||
+      (p.status === "collecting" && p.collectedAmount > 0),
+  );
+
+  const handleDeleteHousehold = async () => {
+    setActionError(null);
+    setActionSuccess(null);
+    setDeletingHousehold(true);
+    try {
+      const res = await fetch(`/api/households/${household.slug}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not delete household.");
+        setConfirmDeleteHousehold(false);
+      } else {
+        router.push("/households");
+      }
+    } catch {
+      setActionError("Network error while deleting household.");
+      setConfirmDeleteHousehold(false);
+    } finally {
+      setDeletingHousehold(false);
     }
   };
 
@@ -604,6 +647,14 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
                   { id: "collecting", label: "Collecting" },
                   { id: "fulfilled", label: "Fulfilled" },
                   { id: "refunded", label: "Refunded" },
+                  ...(archivedPotsCount > 0
+                    ? [
+                        {
+                          id: "archived" as const,
+                          label: `Archived (${archivedPotsCount})`,
+                        },
+                      ]
+                    : []),
                 ] as const
               ).map((tab) => (
                 <button
@@ -696,6 +747,12 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
                           >
                             {pot.status}
                           </span>
+                          {pot.archivedAt !== undefined && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-semibold text-[#525860]">
+                              <Archive size={11} weight="bold" />
+                              <span>Archived</span>
+                            </span>
+                          )}
                         </div>
                         <div className="font-display mt-2 truncate text-base font-bold text-[#191C1F]">
                           {pot.title}
@@ -746,6 +803,62 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
             </div>
           )}
         </section>
+
+        {/* Household Admin Controls */}
+        {isAdmin && (
+          <section className="rumi-surface mt-5 p-5 sm:mt-6 sm:p-6">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-bold text-[#191C1F]">
+                  Delete household
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#656B72]">
+                  {blockingPots.length > 0
+                    ? `Finish or refund ${blockingPots.length} active funded ${
+                        blockingPots.length === 1 ? "bill" : "bills"
+                      } before deleting this household.`
+                    : "Removes this household, disables its invite code, and detaches members. All past bills, prepaid meter tokens, and receipts stay safely preserved."}
+                </p>
+              </div>
+
+              <div className="shrink-0">
+                {confirmDeleteHousehold ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={deletingHousehold || blockingPots.length > 0}
+                      onClick={() => void handleDeleteHousehold()}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full bg-[#B42318] px-5 py-2 text-xs font-semibold text-white transition active:scale-[0.97] disabled:opacity-40"
+                    >
+                      <Trash size={14} weight="bold" />
+                      <span>
+                        {deletingHousehold ? "Deleting..." : "Confirm Delete"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingHousehold}
+                      onClick={() => setConfirmDeleteHousehold(false)}
+                      className="rumi-pill-outline min-h-[42px] px-4 py-2 text-xs"
+                    >
+                      Keep
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={deletingHousehold || blockingPots.length > 0}
+                    onClick={() => setConfirmDeleteHousehold(true)}
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-full bg-[#FDECEC] px-5 py-2 text-xs font-semibold text-[#B42318] transition active:scale-[0.97] disabled:opacity-40 sm:w-auto [@media(hover:hover)]:hover:bg-[#FAD4D4]"
+                  >
+                    <Trash size={14} weight="bold" />
+                    <span>Delete Household</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
       </div>
 
       <PotQrModal

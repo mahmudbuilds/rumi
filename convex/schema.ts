@@ -38,6 +38,10 @@ export const auditEventTypeValidator = v.union(
   v.literal("fulfillment_retry"),
   v.literal("refund_initiated"),
   v.literal("payment_reminder_sent"),
+  v.literal("pot_archived"),
+  v.literal("pot_unarchived"),
+  v.literal("pot_deleted"),
+  v.literal("household_deleted"),
   v.literal("error"),
 );
 
@@ -142,6 +146,7 @@ export default defineSchema({
         ),
       }),
     ),
+    archivedAt: v.optional(v.number()),
     createdAt: v.number(),
   })
     .index("by_slug", ["slug"])

@@ -78,6 +78,7 @@ const potDocValidator = v.object({
   payoutDetails: v.optional(payoutDetailsValidator),
   virtualAccount: v.optional(virtualAccountValidator),
   fulfillment: v.optional(fulfillmentValidator),
+  archivedAt: v.optional(v.number()),
   createdAt: v.number(),
 });
 
@@ -106,6 +107,7 @@ const contributionDocValidator = v.object({
 export const listRecent = query({
   args: {
     limit: v.optional(v.number()),
+    includeArchived: v.optional(v.boolean()),
   },
   returns: v.array(
     v.object({
@@ -118,11 +120,18 @@ export const listRecent = query({
   ),
   handler: async (ctx, args) => {
     const cap = Math.min(Math.max(args.limit ?? 20, 1), 50);
-    const pots = await ctx.db
+    const includeArchived = args.includeArchived ?? false;
+    const rawPots = await ctx.db
       .query("pots")
       .withIndex("by_createdAt")
       .order("desc")
-      .take(cap);
+      .take(includeArchived ? cap : Math.min(cap * 2, 120));
+
+    const pots = (
+      includeArchived
+        ? rawPots
+        : rawPots.filter((pot) => pot.archivedAt === undefined)
+    ).slice(0, cap);
 
     const results = [];
     for (const pot of pots) {
@@ -999,7 +1008,9 @@ export const listPendingForUser = query({
     const items = [];
     for (const c of combined) {
       const pot = await ctx.db.get(c.potId);
-      if (!pot || pot.status !== "collecting") continue;
+      if (!pot || pot.status !== "collecting" || pot.archivedAt !== undefined) {
+        continue;
+      }
 
       const potReminders = await ctx.db
         .query("paymentReminders")
@@ -1033,5 +1044,165 @@ export const listPendingForUser = query({
 
     items.sort((a, b) => (b.lastRemindedAt ?? 0) - (a.lastRemindedAt ?? 0));
     return items;
+  },
+});
+
+export const setPotArchived = mutation({
+  args: {
+    potId: v.id("pots"),
+    archived: v.boolean(),
+    actorUserId: v.string(),
+    actorEmail: v.string(),
+  },
+  returns: v.object({
+    archivedAt: v.union(v.number(), v.null()),
+    slug: v.string(),
+    title: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const pot = await ctx.db.get(args.potId);
+    if (!pot) throw new Error("Pot not found.");
+
+    const normalizedEmail = args.actorEmail.trim().toLowerCase();
+    const isOrganizer =
+      (Boolean(pot.creatorUserId) && pot.creatorUserId === args.actorUserId) ||
+      (Boolean(normalizedEmail) &&
+        pot.creatorEmail.toLowerCase() === normalizedEmail);
+
+    if (!isOrganizer) {
+      throw new Error("Only the pot organizer can archive or restore this pot.");
+    }
+
+    if (args.archived) {
+      if (pot.status === "fulfilling" || pot.status === "refunding") {
+        throw new Error(
+          "Cannot archive a pot while settlement or refunds are in progress.",
+        );
+      }
+
+      if (pot.status === "collecting") {
+        if (pot.collectedAmount > 0) {
+          throw new Error(
+            "Cannot archive a collecting pot with paid funds. Complete funding or cancel and refund everyone first.",
+          );
+        }
+
+        const contribs = await ctx.db
+          .query("contributions")
+          .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+          .take(100);
+
+        if (contribs.some((c) => c.status === "paid" || c.paidAmount > 0)) {
+          throw new Error(
+            "Cannot archive a collecting pot with paid funds. Complete funding or cancel and refund everyone first.",
+          );
+        }
+        if (contribs.some((c) => c.status === "initiated")) {
+          throw new Error(
+            "A roommate currently has an in-progress checkout. Wait for it to settle before archiving.",
+          );
+        }
+      }
+    }
+
+    const archivedAt = args.archived ? Date.now() : null;
+    await ctx.db.patch(pot._id, {
+      archivedAt: archivedAt ?? undefined,
+    });
+
+    return {
+      archivedAt,
+      slug: pot.slug,
+      title: pot.title,
+    };
+  },
+});
+
+export const deletePot = mutation({
+  args: {
+    potId: v.id("pots"),
+    actorUserId: v.string(),
+    actorEmail: v.string(),
+  },
+  returns: v.object({
+    deleted: v.boolean(),
+    slug: v.string(),
+    title: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const pot = await ctx.db.get(args.potId);
+    if (!pot) throw new Error("Pot not found.");
+
+    const normalizedEmail = args.actorEmail.trim().toLowerCase();
+    const isOrganizer =
+      (Boolean(pot.creatorUserId) && pot.creatorUserId === args.actorUserId) ||
+      (Boolean(normalizedEmail) &&
+        pot.creatorEmail.toLowerCase() === normalizedEmail);
+
+    if (!isOrganizer) {
+      throw new Error("Only the pot organizer can delete this pot.");
+    }
+
+    if (pot.status === "fulfilling" || pot.status === "refunding") {
+      throw new Error(
+        "Cannot delete a pot while settlement or refunds are in progress.",
+      );
+    }
+
+    if (pot.status === "fulfilled" || pot.status === "refunded") {
+      throw new Error(
+        "Settled and refunded pots cannot be permanently deleted so receipts and tokens stay intact. Archive this pot instead.",
+      );
+    }
+
+    if (pot.collectedAmount > 0) {
+      throw new Error(
+        "Cannot delete a pot that has collected funds. Use Cancel Pot & Refund Everyone instead.",
+      );
+    }
+
+    const contribs = await ctx.db
+      .query("contributions")
+      .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+      .take(100);
+
+    if (contribs.some((c) => c.status === "paid" || c.paidAmount > 0)) {
+      throw new Error(
+        "Cannot delete a pot with paid contributions. Use Cancel Pot & Refund Everyone instead.",
+      );
+    }
+
+    if (contribs.some((c) => c.status === "initiated")) {
+      throw new Error(
+        "A roommate currently has an in-progress checkout. Wait for it to finish or cancel and refund instead.",
+      );
+    }
+
+    if (pot.virtualAccount) {
+      throw new Error(
+        "This pot already has a dedicated bank transfer account. Archive it instead so any late bank transfers can still be tracked.",
+      );
+    }
+
+    const reminders = await ctx.db
+      .query("paymentReminders")
+      .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+      .take(200);
+
+    for (const reminder of reminders) {
+      await ctx.db.delete(reminder._id);
+    }
+
+    for (const contrib of contribs) {
+      await ctx.db.delete(contrib._id);
+    }
+
+    await ctx.db.delete(pot._id);
+
+    return {
+      deleted: true,
+      slug: pot.slug,
+      title: pot.title,
+    };
   },
 });

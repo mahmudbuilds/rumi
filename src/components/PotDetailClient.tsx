@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, useUser } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import { motion } from "motion/react";
 import {
+  Archive,
   ArrowLeft,
   ArrowsClockwise,
   Bank,
@@ -23,6 +24,7 @@ import {
   Receipt,
   ShareNetwork,
   ShieldCheck,
+  Trash,
   UserPlus,
   WarningCircle,
   WhatsappLogo,
@@ -68,6 +70,7 @@ export function PotDetailClient({ slug }: { slug: string }) {
 }
 
 function PotDetailContent({ slug }: { slug: string }) {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
   const refParam = searchParams.get("ref");
@@ -89,6 +92,9 @@ function PotDetailContent({ slug }: { slug: string }) {
   const [creatingVa, setCreatingVa] = useState(false);
   const [refunding, setRefunding] = useState(false);
   const [confirmRefund, setConfirmRefund] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [dismissShareCard, setDismissShareCard] = useState(false);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
@@ -491,6 +497,81 @@ function PotDetailContent({ slug }: { slug: string }) {
     }
   };
 
+  const isArchived = pot.archivedAt !== undefined;
+  const hasPaidContribution =
+    pot.collectedAmount > 0 ||
+    contributions.some((c) => c.status === "paid" || c.paidAmount > 0);
+  const hasInitiatedPayment = contributions.some(
+    (c) => c.status === "initiated",
+  );
+  const canHardDelete =
+    pot.status === "collecting" &&
+    !hasPaidContribution &&
+    !hasInitiatedPayment &&
+    !pot.virtualAccount;
+  const canCancelAndRefund =
+    (pot.status === "collecting" || pot.status === "failed") &&
+    hasPaidContribution;
+  const canArchive =
+    pot.status === "fulfilled" ||
+    pot.status === "refunded" ||
+    (pot.status === "failed" && !hasPaidContribution) ||
+    (pot.status === "collecting" &&
+      !hasPaidContribution &&
+      !hasInitiatedPayment);
+
+  const handleToggleArchive = async (nextArchived: boolean) => {
+    setActionError(null);
+    setActionSuccess(null);
+    setArchiving(true);
+    try {
+      const res = await fetch(`/api/pots/${pot.slug}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ archived: nextArchived }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not update pot archive status.");
+      } else {
+        setActionSuccess(
+          nextArchived
+            ? "Pot archived. It is hidden from active lists, while receipts and meter tokens remain accessible."
+            : "Pot restored from archive.",
+        );
+      }
+    } catch {
+      setActionError("Network error while updating pot archive status.");
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleDeletePot = async () => {
+    setActionError(null);
+    setActionSuccess(null);
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/pots/${pot.slug}`, {
+        method: "DELETE",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not delete pot.");
+        setConfirmDelete(false);
+      } else {
+        router.push(
+          pot.householdSlug ? `/households/${pot.householdSlug}` : "/pots",
+        );
+      }
+    } catch {
+      setActionError("Network error while deleting pot.");
+      setConfirmDelete(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-28 sm:pt-28">
       <div className="mx-auto max-w-4xl px-4 sm:px-6">
@@ -537,6 +618,31 @@ function PotDetailContent({ slug }: { slug: string }) {
             </a>
           </div>
         </div>
+
+        {/* Archived Notice Banner */}
+        {isArchived && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/10 bg-white px-4 py-3.5 text-xs text-[#525860]">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <Archive size={16} weight="bold" className="mt-0.5 shrink-0 text-[#191C1F]" />
+              <span>
+                <strong className="font-semibold text-[#191C1F]">
+                  Archived pot.
+                </strong>{" "}
+                Hidden from active lists — receipts, meter tokens, and share links stay accessible.
+              </span>
+            </div>
+            {isOrganizer && (
+              <button
+                type="button"
+                disabled={archiving}
+                onClick={() => void handleToggleArchive(false)}
+                className="rumi-pill-outline min-h-[34px] shrink-0 px-3.5 py-1 text-xs"
+              >
+                {archiving ? "Restoring..." : "Restore Pot"}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Post-Create Invite Share Card */}
         {createdParam && !dismissShareCard && pot.status === "collecting" && (
@@ -1340,15 +1446,22 @@ function PotDetailContent({ slug }: { slug: string }) {
           <div className="rumi-surface min-w-0 p-5 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-display text-sm font-bold text-[#191C1F]">
-                Group Safety &amp; Refunds
+                Pot Safety &amp; Controls
               </h3>
               <span className="rounded-full bg-[#F5F6F8] px-2.5 py-0.5 text-[10px] font-semibold text-[#525860]">
-                Protected
+                {isArchived ? "Archived" : "Protected"}
               </span>
             </div>
             <p className="mt-3 text-xs leading-relaxed text-[#656B72]">
-              If roommates cancel before the pot hits 100%, the organizer can
-              refund everyone who already paid in one tap.
+              {canHardDelete
+                ? "No shares have been paid yet. You can delete this pot permanently or archive it to clear your active list."
+                : canCancelAndRefund
+                  ? "If roommates cancel before the pot hits 100%, the organizer can refund everyone who already paid in one tap."
+                  : pot.status === "collecting" && pot.virtualAccount
+                    ? "This pot has a dedicated bank transfer account attached. Archive it instead of deleting so any late transfers can still be matched."
+                    : pot.status === "fulfilling" || pot.status === "refunding"
+                      ? "Settlement or refund processing is currently in progress. Controls will unlock once Novac confirms the status."
+                      : "Settled and refunded pots keep receipts and prepaid tokens permanently. Archive this pot to tidy up your active lists."}
             </p>
 
             {!isSignedIn ? (
@@ -1365,47 +1478,116 @@ function PotDetailContent({ slug }: { slug: string }) {
                 <span className="font-semibold text-[#191C1F]">
                   {pot.creatorName}
                 </span>{" "}
-                can cancel and trigger refunds.
+                can cancel, archive, or delete this pot.
               </p>
-            ) : confirmRefund ? (
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={
-                    refunding ||
-                    (pot.status !== "collecting" && pot.status !== "failed")
-                  }
-                  onClick={() => {
-                    setConfirmRefund(false);
-                    void handleCancelAndRefund();
-                  }}
-                  className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#B42318] px-5 py-2.5 text-center font-display text-xs font-semibold text-white transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none"
-                >
-                  {refunding ? "Processing Refunds..." : "Confirm Refund All"}
-                </button>
+            ) : canCancelAndRefund ? (
+              confirmRefund ? (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={refunding}
+                    onClick={() => {
+                      setConfirmRefund(false);
+                      void handleCancelAndRefund();
+                    }}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#B42318] px-5 py-2.5 text-center font-display text-xs font-semibold text-white transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none"
+                  >
+                    {refunding ? "Processing Refunds..." : "Confirm Refund All"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={refunding}
+                    onClick={() => setConfirmRefund(false)}
+                    className="rumi-pill-outline min-h-[44px] px-4 py-2.5 text-xs"
+                  >
+                    Keep Pot
+                  </button>
+                </div>
+              ) : (
                 <button
                   type="button"
                   disabled={refunding}
-                  onClick={() => setConfirmRefund(false)}
-                  className="rumi-pill-outline min-h-[44px] px-4 py-2.5 text-xs"
+                  onClick={() => setConfirmRefund(true)}
+                  className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 text-center font-display text-xs font-semibold text-[#B42318] transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:w-auto [@media(hover:hover)]:hover:bg-[#FAD4D4]"
                 >
-                  Keep Pot
+                  {refunding
+                    ? "Processing Refunds..."
+                    : "Cancel Pot & Refund Everyone"}
                 </button>
-              </div>
-            ) : (
+              )
+            ) : canHardDelete ? (
+              confirmDelete ? (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDeletePot()}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#B42318] px-5 py-2.5 text-center font-display text-xs font-semibold text-white transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none"
+                  >
+                    <Trash size={14} weight="bold" />
+                    <span>{deleting ? "Deleting..." : "Confirm Delete"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => setConfirmDelete(false)}
+                    className="rumi-pill-outline min-h-[44px] px-4 py-2.5 text-xs"
+                  >
+                    Keep Pot
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={deleting || archiving}
+                    onClick={() => setConfirmDelete(true)}
+                    className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full bg-[#FDECEC] px-5 py-2.5 text-center font-display text-xs font-semibold text-[#B42318] transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none [@media(hover:hover)]:hover:bg-[#FAD4D4]"
+                  >
+                    <Trash size={14} weight="bold" />
+                    <span>Delete Pot</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={archiving || deleting}
+                    onClick={() => void handleToggleArchive(!isArchived)}
+                    className="rumi-pill-outline min-h-[44px] flex-1 px-4 py-2.5 text-xs sm:flex-none"
+                  >
+                    <Archive size={14} weight="bold" />
+                    <span>
+                      {archiving
+                        ? "Saving..."
+                        : isArchived
+                          ? "Restore"
+                          : "Archive"}
+                    </span>
+                  </button>
+                </div>
+              )
+            ) : canArchive || isArchived ? (
               <button
                 type="button"
-                disabled={
-                  refunding ||
-                  (pot.status !== "collecting" && pot.status !== "failed")
-                }
-                onClick={() => setConfirmRefund(true)}
-                className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 text-center font-display text-xs font-semibold text-[#B42318] transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:w-auto [@media(hover:hover)]:hover:bg-[#FAD4D4]"
+                disabled={archiving}
+                onClick={() => void handleToggleArchive(!isArchived)}
+                className="rumi-pill-outline mt-4 min-h-[44px] w-full px-5 py-2.5 text-xs sm:w-auto"
               >
-                {refunding
-                  ? "Processing Refunds..."
-                  : "Cancel Pot & Refund Everyone"}
+                <Archive size={14} weight="bold" />
+                <span>
+                  {archiving
+                    ? isArchived
+                      ? "Restoring..."
+                      : "Archiving..."
+                    : isArchived
+                      ? "Restore from Archive"
+                      : "Archive Pot"}
+                </span>
               </button>
+            ) : (
+              <p className="mt-3 rounded-xl bg-[#F5F6F8] px-3.5 py-2.5 text-[11px] text-[#656B72]">
+                {hasInitiatedPayment
+                  ? "A roommate has an active checkout in progress. Verify or wait for it to finish before deleting."
+                  : "Controls are temporarily locked while this pot finishes processing."}
+              </p>
             )}
           </div>
         </div>

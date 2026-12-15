@@ -22,7 +22,7 @@ import { useConvexConfigured } from "./ConvexClientProvider";
 
 type ScopeFilter = "all" | "mine";
 type CategoryFilter = "all" | "electricity" | "data" | "payout";
-type StatusFilter = "all" | "collecting" | "fulfilled" | "refunded";
+type StatusFilter = "all" | "collecting" | "fulfilled" | "refunded" | "archived";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -55,7 +55,21 @@ function CategoryPill({
   );
 }
 
-function StatusPill({ status }: { status: string }) {
+function StatusPill({
+  status,
+  archived,
+}: {
+  status: string;
+  archived?: boolean;
+}) {
+  if (archived) {
+    return (
+      <span className="rounded-full bg-[#EFEFF1] px-3 py-1 text-[11px] font-semibold text-[#525860]">
+        Archived
+      </span>
+    );
+  }
+
   const styles: Record<string, string> = {
     collecting: "bg-[#F5F6F8] text-[#191C1F]",
     fulfilling: "bg-[#E8F3FF] text-[#0075EB]",
@@ -79,7 +93,10 @@ function StatusPill({ status }: { status: string }) {
 function PotsLiveBoard() {
   const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
-  const pots = useQuery(api.pots.listRecent, { limit: 50 });
+  const pots = useQuery(api.pots.listRecent, {
+    limit: 50,
+    includeArchived: true,
+  });
 
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [category, setCategory] = useState<CategoryFilter>("all");
@@ -89,10 +106,20 @@ function PotsLiveBoard() {
   const userEmail =
     user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
 
-  const stats = useMemo(() => {
-    if (!pots) return { total: 0, collecting: 0, fulfilled: 0, pooled: 0 };
-    return pots.reduce(
+  const { stats, archivedCount } = useMemo(() => {
+    if (!pots) {
+      return {
+        stats: { total: 0, collecting: 0, fulfilled: 0, pooled: 0 },
+        archivedCount: 0,
+      };
+    }
+    let archived = 0;
+    const summary = pots.reduce(
       (acc, { pot }) => {
+        if (pot.archivedAt !== undefined) {
+          archived += 1;
+          return acc;
+        }
         acc.total += 1;
         if (pot.status === "collecting") acc.collecting += 1;
         if (pot.status === "fulfilled") acc.fulfilled += 1;
@@ -101,6 +128,7 @@ function PotsLiveBoard() {
       },
       { total: 0, collecting: 0, fulfilled: 0, pooled: 0 },
     );
+    return { stats: summary, archivedCount: archived };
   }, [pots]);
 
   const filteredPots = useMemo(() => {
@@ -108,6 +136,14 @@ function PotsLiveBoard() {
     const normalizedQuery = query.trim().toLowerCase();
 
     return pots.filter(({ pot, participantUserIds }) => {
+      const isArchived = pot.archivedAt !== undefined;
+      if (status === "archived") {
+        if (!isArchived) return false;
+      } else {
+        if (isArchived) return false;
+        if (status !== "all" && pot.status !== status) return false;
+      }
+
       if (scope === "mine") {
         const isCreator =
           (typeof userId === "string" && pot.creatorUserId === userId) ||
@@ -119,7 +155,6 @@ function PotsLiveBoard() {
         }
       }
       if (category !== "all" && pot.category !== category) return false;
-      if (status !== "all" && pot.status !== status) return false;
       if (normalizedQuery) {
         const haystack =
           `${pot.title} ${pot.creatorName} ${pot.slug} ${pot.householdName ?? ""}`.toLowerCase();
@@ -266,6 +301,9 @@ function PotsLiveBoard() {
               { id: "collecting", label: "Collecting" },
               { id: "fulfilled", label: "Fulfilled" },
               { id: "refunded", label: "Refunded" },
+              ...(archivedCount > 0
+                ? [{ id: "archived" as const, label: `Archived (${archivedCount})` }]
+                : []),
             ] as const
           ).map((item) => (
             <button
@@ -373,7 +411,10 @@ function PotsLiveBoard() {
                   <div className="min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <CategoryPill category={pot.category} />
-                      <StatusPill status={pot.status} />
+                      <StatusPill
+                        status={pot.status}
+                        archived={pot.archivedAt !== undefined}
+                      />
                     </div>
 
                     <h2 className="font-display mt-4 break-words text-lg font-bold tracking-[-0.02em] text-[#191C1F] sm:text-xl">
