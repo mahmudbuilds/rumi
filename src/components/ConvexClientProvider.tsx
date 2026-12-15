@@ -6,6 +6,7 @@ import { MotionConfig } from "motion/react";
 import {
   createContext,
   ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -22,11 +23,15 @@ const ConvexConfiguredContext = createContext(false);
 interface ConvexViewerSession {
   viewerToken: string | null;
   isSessionReady: boolean;
+  sessionError: string | null;
+  retrySession: () => void;
 }
 
 const ConvexViewerSessionContext = createContext<ConvexViewerSession>({
   viewerToken: null,
   isSessionReady: false,
+  sessionError: null,
+  retrySession: () => {},
 });
 
 export function useConvexConfigured(): boolean {
@@ -39,11 +44,22 @@ export function useConvexViewerSession(): ConvexViewerSession {
 
 function ConvexViewerSessionProvider({ children }: { children: ReactNode }) {
   const { isLoaded, isSignedIn, userId } = useAuth();
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [sessionState, setSessionState] = useState<{
     forUserId: string | null;
     token: string | null;
+    error: string | null;
     settled: boolean;
-  }>({ forUserId: null, token: null, settled: false });
+  }>({ forUserId: null, token: null, error: null, settled: false });
+
+  const retrySession = useCallback(() => {
+    setSessionState((prev) => ({
+      ...prev,
+      error: null,
+      settled: false,
+    }));
+    setReloadNonce((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     if (!isLoaded || !isSignedIn || !userId) {
@@ -59,8 +75,22 @@ function ConvexViewerSessionProvider({ children }: { children: ReactNode }) {
           cache: "no-store",
         });
         if (!res.ok) {
+          let errMsg = "Could not establish your live session.";
+          try {
+            const errJson = (await res.json()) as { error?: string };
+            if (typeof errJson.error === "string" && errJson.error.trim()) {
+              errMsg = errJson.error.trim();
+            }
+          } catch {
+            // Ignore non-JSON error body
+          }
           if (!cancelled) {
-            setSessionState({ forUserId: userId, token: null, settled: true });
+            setSessionState({
+              forUserId: userId,
+              token: null,
+              error: errMsg,
+              settled: true,
+            });
           }
           return;
         }
@@ -75,7 +105,12 @@ function ConvexViewerSessionProvider({ children }: { children: ReactNode }) {
           json.authenticated && typeof json.token === "string"
             ? json.token
             : null;
-        setSessionState({ forUserId: userId, token: nextToken, settled: true });
+        setSessionState({
+          forUserId: userId,
+          token: nextToken,
+          error: nextToken ? null : "Could not verify your live session.",
+          settled: true,
+        });
 
         if (nextToken && typeof json.expiresAt === "number") {
           const refreshInMs = Math.max(
@@ -88,7 +123,12 @@ function ConvexViewerSessionProvider({ children }: { children: ReactNode }) {
         }
       } catch {
         if (!cancelled) {
-          setSessionState({ forUserId: userId, token: null, settled: true });
+          setSessionState({
+            forUserId: userId,
+            token: null,
+            error: "Network error while connecting your live session.",
+            settled: true,
+          });
         }
       }
     };
@@ -101,11 +141,16 @@ function ConvexViewerSessionProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(refreshTimer);
       }
     };
-  }, [isLoaded, isSignedIn, userId]);
+  }, [isLoaded, isSignedIn, userId, reloadNonce]);
 
   const viewerToken =
     isLoaded && isSignedIn && userId && sessionState.forUserId === userId
       ? sessionState.token
+      : null;
+
+  const sessionError =
+    isLoaded && isSignedIn && userId && sessionState.forUserId === userId
+      ? sessionState.error
       : null;
 
   const isSessionReady = !isLoaded
@@ -116,7 +161,7 @@ function ConvexViewerSessionProvider({ children }: { children: ReactNode }) {
 
   return (
     <ConvexViewerSessionContext.Provider
-      value={{ viewerToken, isSessionReady }}
+      value={{ viewerToken, isSessionReady, sessionError, retrySession }}
     >
       {children}
     </ConvexViewerSessionContext.Provider>

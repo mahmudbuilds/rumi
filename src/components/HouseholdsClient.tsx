@@ -30,7 +30,8 @@ const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 function HouseholdsLiveContent() {
   const router = useRouter();
-  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const { viewerToken, isSessionReady, sessionError, retrySession } =
+    useConvexViewerSession();
   const households = useQuery(
     api.households.listForViewer,
     isSessionReady && viewerToken ? { viewerToken } : "skip",
@@ -295,7 +296,27 @@ function HouseholdsLiveContent() {
       </section>
 
       {/* Households Grid */}
-      {!households ? (
+      {isSessionReady && !viewerToken ? (
+        <div className="rumi-surface px-6 py-14 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#FDECEC] text-[#B42318]">
+            <WarningCircle size={26} weight="fill" />
+          </div>
+          <h2 className="font-display mt-4 text-xl font-bold text-[#191C1F]">
+            Live session unavailable
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm text-[#525860]">
+            {sessionError ||
+              "We couldn't connect your household session right now."}
+          </p>
+          <button
+            type="button"
+            onClick={retrySession}
+            className="rumi-pill-dark mt-6 px-6 py-3 text-sm"
+          >
+            Retry
+          </button>
+        </div>
+      ) : !households ? (
         <div className="grid gap-4 md:grid-cols-2">
           {[0, 1].map((i) => (
             <div

@@ -570,10 +570,13 @@ function PotDetailContent({ slug }: { slug: string }) {
   }
 
   const { pot, contributions, viewerRole } = data;
-  const pct = Math.min(
-    100,
-    Math.round((pot.collectedAmount / pot.targetAmount) * 100),
-  );
+  const pct =
+    pot.targetAmount > 0
+      ? Math.min(
+          100,
+          Math.round((pot.collectedAmount / pot.targetAmount) * 100),
+        )
+      : 0;
   const remaining = Math.max(0, pot.targetAmount - pot.collectedAmount);
   const paidCount = contributions.filter((c) => c.status === "paid").length;
   const unpaidContributions = contributions.filter(

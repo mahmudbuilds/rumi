@@ -33,7 +33,8 @@ const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
 
 function MemberPotsList() {
-  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const { viewerToken, isSessionReady, sessionError, retrySession } =
+    useConvexViewerSession();
   const allMine = useQuery(
     api.pots.listForViewer,
     isSessionReady && viewerToken
@@ -41,6 +42,24 @@ function MemberPotsList() {
       : "skip",
   );
   const [showArchived, setShowArchived] = useState(false);
+
+  if (isSessionReady && !viewerToken) {
+    return (
+      <div className="rounded-2xl bg-[#FDECEC] p-5 text-center">
+        <p className="text-xs font-medium text-[#B42318]">
+          {sessionError || "Could not load your live pots right now."}
+        </p>
+        <button
+          type="button"
+          onClick={retrySession}
+          className="rumi-pill-dark mt-3 px-4 py-2 text-xs"
+        >
+          <ArrowsClockwise size={13} weight="bold" />
+          <span>Retry</span>
+        </button>
+      </div>
+    );
+  }
 
   if (!allMine) {
     return (

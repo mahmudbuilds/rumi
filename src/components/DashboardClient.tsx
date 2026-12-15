@@ -35,7 +35,8 @@ import { CategoryPill, StatusPill } from "./PotBadges";
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 function DashboardLiveData({ firstName }: { firstName: string }) {
-  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const { viewerToken, isSessionReady, sessionError, retrySession } =
+    useConvexViewerSession();
   const queryArgs = isSessionReady && viewerToken ? { viewerToken } : "skip";
 
   const myPots = useQuery(api.pots.listForViewer, queryArgs);
@@ -100,6 +101,22 @@ function DashboardLiveData({ firstName }: { firstName: string }) {
 
   return (
     <div className="space-y-6">
+      {isSessionReady && !viewerToken && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#B42318]/20 bg-[#FDECEC] px-4 py-3 text-xs text-[#B42318]">
+          <span>
+            {sessionError ||
+              "We couldn't connect your live dashboard session right now."}
+          </span>
+          <button
+            type="button"
+            onClick={retrySession}
+            className="rumi-pill-dark min-h-[34px] px-4 py-1.5 text-xs"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Hero Summary Balance Card */}
       <section className="relative overflow-hidden rounded-[26px] bg-[#191C1F] p-6 text-white shadow-[0_20px_50px_rgba(25,28,31,0.18)] sm:rounded-[30px] sm:p-8">
         <div
@@ -416,7 +433,14 @@ function DashboardLiveData({ firstName }: { firstName: string }) {
           </Link>
         </div>
 
-        {!myPots ? (
+        {isSessionReady && !viewerToken ? (
+          <div className="rumi-surface px-6 py-10 text-center">
+            <p className="text-xs text-[#656B72]">
+              Live pot data requires an active session. Click Retry above to
+              reconnect.
+            </p>
+          </div>
+        ) : !myPots ? (
           <div className="grid gap-4 md:grid-cols-2">
             {[0, 1].map((i) => (
               <div
@@ -447,10 +471,13 @@ function DashboardLiveData({ firstName }: { firstName: string }) {
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {activePots.map(({ pot, paidCount, totalContributors }) => {
-              const pct = Math.min(
-                100,
-                Math.round((pot.collectedAmount / pot.targetAmount) * 100),
-              );
+              const pct =
+                pot.targetAmount > 0
+                  ? Math.min(
+                      100,
+                      Math.round((pot.collectedAmount / pot.targetAmount) * 100),
+                    )
+                  : 0;
               return (
                 <div
                   key={pot._id}

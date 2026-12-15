@@ -29,7 +29,8 @@ const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 function PotsLiveBoard() {
   const { isSignedIn } = useAuth();
-  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const { viewerToken, isSessionReady, sessionError, retrySession } =
+    useConvexViewerSession();
 
   const publicPots = useQuery(api.pots.listPublic, {
     ...(viewerToken ? { viewerToken } : {}),
@@ -294,6 +295,26 @@ function PotsLiveBoard() {
               </Link>
             </div>
           </div>
+        ) : scope === "mine" && isSessionReady && !viewerToken ? (
+          <div className="rumi-surface px-6 py-14 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#FDECEC] text-[#B42318]">
+              <ShieldCheck size={24} weight="fill" />
+            </div>
+            <h2 className="font-display mt-4 text-xl font-bold text-[#191C1F]">
+              Live session unavailable
+            </h2>
+            <p className="mx-auto mt-2 max-w-sm text-sm text-[#525860]">
+              {sessionError ||
+                "We couldn't load your personal pots session. Try refreshing."}
+            </p>
+            <button
+              type="button"
+              onClick={retrySession}
+              className="rumi-pill-dark mt-6 px-6 py-2.5 text-sm"
+            >
+              Retry
+            </button>
+          </div>
         ) : !activeSourcePots ? (
           <div className="grid gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
             {[0, 1, 2, 3, 4, 5].map((idx) => (
@@ -340,10 +361,13 @@ function PotsLiveBoard() {
         ) : (
           <div className="grid gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
             {filteredPots.map(({ pot, paidCount, totalContributors }) => {
-              const pct = Math.min(
-                100,
-                Math.round((pot.collectedAmount / pot.targetAmount) * 100),
-              );
+              const pct =
+                pot.targetAmount > 0
+                  ? Math.min(
+                      100,
+                      Math.round((pot.collectedAmount / pot.targetAmount) * 100),
+                    )
+                  : 0;
 
               return (
                 <Link
