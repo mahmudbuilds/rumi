@@ -35,10 +35,14 @@ export async function POST(
     }
 
     const { pot } = record;
-    if (
-      authResult.user.email &&
-      pot.creatorEmail.toLowerCase() !== authResult.user.email.toLowerCase()
-    ) {
+    const isOrganizerByUserId =
+      Boolean(pot.creatorUserId) &&
+      pot.creatorUserId === authResult.user.userId;
+    const isOrganizerByEmail =
+      Boolean(authResult.user.email) &&
+      pot.creatorEmail.toLowerCase() === authResult.user.email.toLowerCase();
+
+    if (!isOrganizerByUserId && !isOrganizerByEmail) {
       return NextResponse.json(
         {
           error:

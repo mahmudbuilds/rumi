@@ -13,22 +13,113 @@ import {
   Lightning,
   LinkSimple,
   LockKey,
+  MagnifyingGlass,
   Minus,
   Plus,
+  Sparkle,
   Trash,
   Users,
   WarningCircle,
   WifiHigh,
+  X,
 } from "@phosphor-icons/react";
 import { formatNgn } from "@/lib/format";
+import { SearchableSelect, type SearchableOption } from "./SearchableSelect";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
 type PotCategory = "electricity" | "data" | "payout";
+type DataPlanTier = "all" | "short" | "monthly" | "router";
+
+const TITLE_SUGGESTIONS: Record<PotCategory, string[]> = {
+  electricity: [
+    "Prepaid Light — Monthly",
+    "Flat Electricity Top-Up",
+    "Weekend Meter Units",
+  ],
+  data: [
+    "Shared MiFi Data",
+    "Monthly Flat Wi-Fi",
+    "Router Data Renewal",
+  ],
+  payout: [
+    "House Rent Split",
+    "Cooking Gas Refill",
+    "Water & Estate Dues",
+  ],
+};
+
+const ELECTRICITY_AMOUNT_PRESETS = [5000, 10000, 15000, 20000, 30000, 50000];
+const PAYOUT_AMOUNT_PRESETS = [5000, 10000, 20000, 50000, 100000];
+const PAYOUT_NARRATION_PRESETS = [
+  "House rent",
+  "Cooking gas",
+  "Water & waste",
+  "Estate dues",
+  "House repairs",
+  "Groceries",
+];
+
+const POPULAR_BANK_QUICK_PICKS = [
+  "Guaranty Trust Bank",
+  "OPay",
+  "Access Bank",
+  "Zenith Bank",
+  "Kuda",
+  "Moniepoint",
+  "PalmPay",
+  "United Bank for Africa",
+  "First Bank",
+];
+
+function getBankKeywords(bankName: string): string {
+  const lower = bankName.toLowerCase();
+  const extra: string[] = [];
+  if (lower.includes("guaranty trust")) extra.push("gtb", "gtbank", "gtco");
+  if (lower.includes("united bank for africa")) extra.push("uba");
+  if (lower.includes("first city monument")) extra.push("fcmb");
+  if (lower.includes("first bank")) extra.push("fbn", "firstbank");
+  if (lower.includes("opay")) extra.push("paycom", "o-pay");
+  if (lower.includes("palmpay")) extra.push("palm pay");
+  if (lower.includes("moniepoint")) extra.push("teamapt");
+  if (lower.includes("kuda")) extra.push("kuda bank");
+  if (lower.includes("stanbic")) extra.push("ibtc");
+  if (lower.includes("wema")) extra.push("alat");
+  if (lower.includes("zenith")) extra.push("zba");
+  if (lower.includes("momo")) extra.push("mtn");
+  if (lower.includes("smartcash")) extra.push("airtel");
+  return extra.join(" ");
+}
+
+function classifyDataPlanTier(plan: DataPlan): Exclude<DataPlanTier, "all"> {
+  const text = `${plan.databundle} ${plan.validity ?? ""}`.toLowerCase();
+  if (
+    text.includes("router") ||
+    text.includes("mifi") ||
+    text.includes("broadband") ||
+    text.includes("unlimited") ||
+    plan.amount >= 10000
+  ) {
+    return "router";
+  }
+  if (
+    text.includes("daily") ||
+    text.includes("1 day") ||
+    text.includes("2 day") ||
+    text.includes("3 day") ||
+    text.includes("7 day") ||
+    text.includes("weekly") ||
+    text.includes("14 day")
+  ) {
+    return "short";
+  }
+  return "monthly";
+}
 
 interface BillProvider {
   name: string;
   code: string;
+  region?: string;
 }
 
 interface DataPlan {
@@ -75,11 +166,12 @@ export function CreatePotForm() {
   const [category, setCategory] = useState<PotCategory>(initialCategory);
   const [title, setTitle] = useState("");
   const [targetAmount, setTargetAmount] = useState(
-    initialCategory === "data" ? 10000 : initialCategory === "payout" ? 18000 : 12000,
+    initialCategory === "data" ? 11000 : initialCategory === "payout" ? 20000 : 12000,
   );
   const [splitMode, setSplitMode] = useState<"equal" | "custom">("equal");
 
   const [elecProviders, setElecProviders] = useState<BillProvider[]>([]);
+  const [elecLoaded, setElecLoaded] = useState(false);
   const [elecServiceId, setElecServiceId] = useState("");
   const [meterNumber, setMeterNumber] = useState("");
   const [meterType, setMeterType] = useState<"prepaid" | "postpaid">("prepaid");
@@ -92,12 +184,17 @@ export function CreatePotForm() {
   const [validatingMeter, setValidatingMeter] = useState(false);
 
   const [dataProviders, setDataProviders] = useState<BillProvider[]>([]);
+  const [dataProvidersLoaded, setDataProvidersLoaded] = useState(false);
   const [dataServiceId, setDataServiceId] = useState("");
   const [dataPlans, setDataPlans] = useState<DataPlan[]>([]);
+  const [loadedPlansServiceId, setLoadedPlansServiceId] = useState("");
+  const [dataPlanQuery, setDataPlanQuery] = useState("");
+  const [dataPlanTier, setDataPlanTier] = useState<DataPlanTier>("all");
   const [selectedProductId, setSelectedProductId] = useState("");
   const [routerPhone, setRouterPhone] = useState("");
 
   const [banks, setBanks] = useState<BankItem[]>([]);
+  const [banksLoaded, setBanksLoaded] = useState(false);
   const [bankCode, setBankCode] = useState("");
   const [accountNumber, setAccountNumber] = useState("");
   const [payoutNarration, setPayoutNarration] = useState("");
@@ -106,6 +203,23 @@ export function CreatePotForm() {
     source: string;
   } | null>(null);
   const [verifyingBank, setVerifyingBank] = useState(false);
+
+  const loadingElecProviders =
+    category === "electricity" && elecProviders.length === 0 && !elecLoaded;
+  const loadingDataProviders =
+    category === "data" && dataProviders.length === 0 && !dataProvidersLoaded;
+  const loadingBanks =
+    category === "payout" && banks.length === 0 && !banksLoaded;
+  const loadingDataPlans =
+    category === "data" &&
+    Boolean(dataServiceId) &&
+    loadedPlansServiceId !== dataServiceId;
+
+  const handleSelectDataProvider = (nextServiceId: string) => {
+    setDataServiceId(nextServiceId);
+    setDataPlanQuery("");
+    setDataPlanTier("all");
+  };
 
   const [roommates, setRoommates] = useState<RoommateRow[]>([
     {
@@ -163,28 +277,49 @@ export function CreatePotForm() {
         .then((r) => r.json())
         .then((res: { data?: BillProvider[] }) => {
           if (!active || !res.data) return;
-          setElecProviders(res.data);
-          if (res.data[0]) setElecServiceId(res.data[0].code);
+          const sorted = [...res.data].sort((a, b) =>
+            a.name.localeCompare(b.name, "en", { sensitivity: "base" }),
+          );
+          setElecProviders(sorted);
+          if (sorted[0]) setElecServiceId(sorted[0].code);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (active) setElecLoaded(true);
+        });
     } else if (category === "data" && dataProviders.length === 0) {
       fetch("/api/novac/providers?type=data")
         .then((r) => r.json())
         .then((res: { data?: BillProvider[] }) => {
           if (!active || !res.data) return;
-          setDataProviders(res.data);
-          if (res.data[0]) setDataServiceId(res.data[0].code);
+          const sorted = [...res.data].sort((a, b) =>
+            a.name.localeCompare(b.name, "en", { sensitivity: "base" }),
+          );
+          setDataProviders(sorted);
+          const preferred =
+            sorted.find((p) => p.name.toLowerCase().includes("mtn")) ?? sorted[0];
+          if (preferred) setDataServiceId(preferred.code);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (active) setDataProvidersLoaded(true);
+        });
     } else if (category === "payout" && banks.length === 0) {
       fetch("/api/novac/providers?type=banks")
         .then((r) => r.json())
         .then((res: { data?: BankItem[] }) => {
           if (!active || !res.data) return;
-          setBanks(res.data);
-          if (res.data[0]) setBankCode(res.data[0].bank_code);
+          const sorted = [...res.data].sort((a, b) =>
+            a.bank_name.localeCompare(b.bank_name, "en", {
+              sensitivity: "base",
+            }),
+          );
+          setBanks(sorted);
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          if (active) setBanksLoaded(true);
+        });
     }
     return () => {
       active = false;
@@ -200,17 +335,74 @@ export function CreatePotForm() {
       .then((r) => r.json())
       .then((res: { data?: DataPlan[] }) => {
         if (!active || !res.data) return;
-        setDataPlans(res.data);
-        if (res.data[0]) {
-          setSelectedProductId(res.data[0].productId);
-          setTargetAmount(res.data[0].amount);
+        const sorted = [...res.data].sort((a, b) => a.amount - b.amount);
+        setDataPlans(sorted);
+        const defaultPlan =
+          sorted.find((p) => p.amount >= 5000 && p.amount <= 15000) ?? sorted[0];
+        if (defaultPlan) {
+          setSelectedProductId(defaultPlan.productId);
+          setTargetAmount(defaultPlan.amount);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadedPlansServiceId(dataServiceId);
+      });
     return () => {
       active = false;
     };
   }, [category, dataServiceId]);
+
+  const bankOptions = useMemo<SearchableOption[]>(
+    () =>
+      banks.map((b) => ({
+        value: b.bank_code,
+        label: b.bank_name,
+        keywords: getBankKeywords(b.bank_name),
+      })),
+    [banks],
+  );
+
+  const electricityOptions = useMemo<SearchableOption[]>(
+    () =>
+      elecProviders.map((p) => ({
+        value: p.code,
+        label: p.name,
+        subtitle: p.region,
+        keywords: `${p.code} ${p.region ?? ""}`,
+      })),
+    [elecProviders],
+  );
+
+  const dataProviderOptions = useMemo<SearchableOption[]>(
+    () =>
+      dataProviders.map((p) => ({
+        value: p.code,
+        label: p.name,
+        keywords: p.code,
+      })),
+    [dataProviders],
+  );
+
+  const filteredDataPlans = useMemo(() => {
+    const q = dataPlanQuery.trim().toLowerCase();
+    return dataPlans.filter((plan) => {
+      if (dataPlanTier !== "all" && classifyDataPlanTier(plan) !== dataPlanTier) {
+        return false;
+      }
+      if (q) {
+        const haystack =
+          `${plan.databundle} ${plan.validity ?? ""} ${plan.amount}`.toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [dataPlans, dataPlanQuery, dataPlanTier]);
+
+  const selectedDataPlan = useMemo(
+    () => dataPlans.find((p) => p.productId === selectedProductId) ?? null,
+    [dataPlans, selectedProductId],
+  );
 
   const equalShares = useMemo(
     () => computeEqualShares(targetAmount, roommates.length),
@@ -222,15 +414,24 @@ export function CreatePotForm() {
     [roommates],
   );
 
+  const customDiff = targetAmount - customSum;
+
+  const autoBalanceCustomShares = () => {
+    setRoommates((prev) => {
+      const shares = computeEqualShares(targetAmount, prev.length);
+      return prev.map((r, i) => ({ ...r, customAmount: shares[i] ?? 0 }));
+    });
+  };
+
   const handleCategorySwitch = (next: PotCategory) => {
     setCategory(next);
     setError(null);
     if (next === "electricity") {
       setTargetAmount(12000);
     } else if (next === "data") {
-      setTargetAmount(10000);
+      setTargetAmount(selectedDataPlan?.amount ?? 11000);
     } else {
-      setTargetAmount(18000);
+      setTargetAmount(20000);
     }
   };
 
@@ -386,14 +587,32 @@ export function CreatePotForm() {
       return;
     }
 
-    if (category === "payout" && !bankVerified) {
-      setError("Verify the recipient bank account name before creating the pot.");
-      return;
+    if (category === "data") {
+      if (!selectedDataPlan) {
+        setError("Choose a data bundle before creating this pot.");
+        return;
+      }
+      const digitsOnly = routerPhone.replace(/\D/g, "");
+      if (digitsOnly.length < 10 || digitsOnly.length > 14) {
+        setError("Enter a valid Nigerian phone or MiFi SIM number (e.g. 0801 234 5678).");
+        return;
+      }
+    }
+
+    if (category === "payout") {
+      if (!bankCode) {
+        setError("Select a Nigerian bank before verifying the recipient account.");
+        return;
+      }
+      if (!bankVerified) {
+        setError("Verify the recipient bank account name before creating the pot.");
+        return;
+      }
     }
 
     const elecProvider = elecProviders.find((p) => p.code === elecServiceId);
     const dataProvider = dataProviders.find((p) => p.code === dataServiceId);
-    const dataPlan = dataPlans.find((p) => p.productId === selectedProductId);
+    const dataPlan = selectedDataPlan;
     const bankItem = banks.find((b) => b.bank_code === bankCode);
 
     const payload = {
@@ -422,7 +641,7 @@ export function CreatePotForm() {
               providerName: dataProvider?.name ?? dataServiceId,
               productId: dataPlan.productId,
               planName: `${dataPlan.databundle}${dataPlan.validity ? ` (${dataPlan.validity})` : ""}`,
-              phoneNumber: routerPhone,
+              phoneNumber: routerPhone.replace(/\s+/g, ""),
             }
           : undefined,
       payoutDetails:
@@ -581,7 +800,7 @@ export function CreatePotForm() {
               })}
             </div>
 
-            <div className="mt-5 min-w-0 space-y-1.5 sm:mt-6">
+            <div className="mt-5 min-w-0 space-y-2 sm:mt-6">
               <label className="block text-xs font-semibold text-[#191C1F]">
                 Pot title
               </label>
@@ -599,6 +818,26 @@ export function CreatePotForm() {
                 }
                 className="rumi-input"
               />
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#656B72]">
+                  <Sparkle size={12} weight="fill" />
+                  <span>Quick fill:</span>
+                </span>
+                {TITLE_SUGGESTIONS[category].map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => setTitle(suggestion)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      title === suggestion
+                        ? "bg-[#191C1F] text-white"
+                        : "bg-[#F5F6F8] text-[#525860] hover:bg-black/10 hover:text-[#191C1F]"
+                    }`}
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -632,36 +871,59 @@ export function CreatePotForm() {
                       <label className="block text-xs font-semibold text-[#191C1F]">
                         Electricity provider (Disco)
                       </label>
-                      <select
+                      <SearchableSelect
+                        ariaLabel="Select electricity provider"
+                        options={electricityOptions}
                         value={elecServiceId}
-                        onChange={(e) => {
-                          setElecServiceId(e.target.value);
+                        onChange={(nextCode) => {
+                          setElecServiceId(nextCode);
                           setMeterVerified(null);
                         }}
-                        className="rumi-input"
-                      >
-                        {elecProviders.map((p) => (
-                          <option key={p.code} value={p.code}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
+                        loading={loadingElecProviders}
+                        placeholder="Search your Disco or city..."
+                        searchPlaceholder="Search Disco or city (e.g. Lagos, IBEDC, Abuja)..."
+                        emptyText="No electricity provider matched"
+                        countLabel="Nigerian Discos"
+                      />
                     </div>
 
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
                         Meter type
                       </label>
-                      <select
-                        value={meterType}
-                        onChange={(e) =>
-                          setMeterType(e.target.value as "prepaid" | "postpaid")
-                        }
-                        className="rumi-input"
-                      >
-                        <option value="prepaid">Prepaid (Issues 20-digit token)</option>
-                        <option value="postpaid">Postpaid</option>
-                      </select>
+                      <div className="grid grid-cols-2 gap-2 rounded-2xl border border-black/10 bg-[#F5F6F8] p-1">
+                        {(
+                          [
+                            { id: "prepaid", label: "Prepaid", hint: "20-digit token" },
+                            { id: "postpaid", label: "Postpaid", hint: "Bill settle" },
+                          ] as const
+                        ).map((opt) => {
+                          const active = meterType === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setMeterType(opt.id)}
+                              className={`min-h-[38px] rounded-xl px-3 py-1.5 text-left transition-colors ${
+                                active
+                                  ? "bg-[#191C1F] text-white shadow-xs"
+                                  : "text-[#525860] hover:text-[#191C1F]"
+                              }`}
+                            >
+                              <div className="text-xs font-semibold leading-tight">
+                                {opt.label}
+                              </div>
+                              <div
+                                className={`text-[10px] ${
+                                  active ? "text-white/70" : "text-[#656B72]"
+                                }`}
+                              >
+                                {opt.hint}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
@@ -676,7 +938,7 @@ export function CreatePotForm() {
                         required
                         value={meterNumber}
                         onChange={(e) => {
-                          setMeterNumber(e.target.value);
+                          setMeterNumber(e.target.value.replace(/[^\d]/g, ""));
                           setMeterVerified(null);
                         }}
                         placeholder="Enter your meter number"
@@ -685,7 +947,7 @@ export function CreatePotForm() {
                     </div>
                     <button
                       type="button"
-                      disabled={validatingMeter}
+                      disabled={validatingMeter || meterNumber.trim().length < 6}
                       onClick={handleValidateMeter}
                       className="rumi-pill-dark w-full px-6 py-3 text-xs sm:w-auto sm:py-3.5"
                     >
@@ -710,20 +972,36 @@ export function CreatePotForm() {
                     </motion.div>
                   )}
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <label className="block text-xs font-semibold text-[#191C1F]">
                       Total electricity purchase amount (NGN)
                     </label>
                     <input
                       type="number"
                       inputMode="numeric"
-                      min={1000}
-                      step={500}
+                      min={meterVerified?.minimumAmount ?? 500}
+                      step={1}
                       required
                       value={targetAmount}
                       onChange={(e) => setTargetAmount(Number(e.target.value))}
-                      className="rumi-input font-mono sm:w-60"
+                      className="rumi-input font-mono sm:w-64"
                     />
+                    <div className="flex flex-wrap gap-1.5">
+                      {ELECTRICITY_AMOUNT_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setTargetAmount(preset)}
+                          className={`rounded-full px-3 py-1 font-mono text-xs font-semibold transition-colors ${
+                            targetAmount === preset
+                              ? "bg-[#191C1F] text-white"
+                              : "bg-[#F5F6F8] text-[#191C1F] hover:bg-black/10"
+                          }`}
+                        >
+                          {formatNgn(preset)}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </motion.div>
               )}
@@ -740,19 +1018,42 @@ export function CreatePotForm() {
                   <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
-                        Network provider
+                        Network / ISP provider
                       </label>
-                      <select
-                        value={dataServiceId}
-                        onChange={(e) => setDataServiceId(e.target.value)}
-                        className="rumi-input"
-                      >
-                        {dataProviders.map((p) => (
-                          <option key={p.code} value={p.code}>
-                            {p.name}
-                          </option>
-                        ))}
-                      </select>
+                      {dataProviders.length > 0 && dataProviders.length <= 6 ? (
+                        <div className="grid grid-cols-2 gap-2">
+                          {dataProviders.map((provider) => {
+                            const active = dataServiceId === provider.code;
+                            return (
+                              <button
+                                key={provider.code}
+                                type="button"
+                                onClick={() =>
+                                  handleSelectDataProvider(provider.code)
+                                }
+                                className={`min-h-[42px] truncate rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                                  active
+                                    ? "border-[#191C1F] bg-[#191C1F] text-white"
+                                    : "border-black/10 bg-[#F5F6F8] text-[#191C1F] hover:border-black/25"
+                                }`}
+                              >
+                                {provider.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <SearchableSelect
+                          ariaLabel="Select network provider"
+                          options={dataProviderOptions}
+                          value={dataServiceId}
+                          onChange={handleSelectDataProvider}
+                          loading={loadingDataProviders}
+                          placeholder="Choose network provider..."
+                          searchPlaceholder="Search MTN, Airtel, Glo, 9mobile..."
+                          countLabel="networks"
+                        />
+                      )}
                     </div>
 
                     <div className="space-y-1.5">
@@ -761,55 +1062,151 @@ export function CreatePotForm() {
                       </label>
                       <input
                         type="tel"
+                        inputMode="tel"
                         required
                         value={routerPhone}
-                        onChange={(e) => setRouterPhone(e.target.value)}
+                        onChange={(e) =>
+                          setRouterPhone(e.target.value.replace(/[^\d+\s-]/g, ""))
+                        }
                         placeholder="e.g. 0801 234 5678"
                         className="rumi-input font-mono"
                       />
+                      <p className="text-[11px] text-[#656B72]">
+                        Enter the 11-digit Nigerian SIM or MiFi number to auto-recharge at 100%.
+                      </p>
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-[#191C1F]">
-                      Select data plan (sets pot target automatically)
-                    </label>
-                    <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
-                      {dataPlans.map((plan) => {
-                        const selected = selectedProductId === plan.productId;
-                        return (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="block text-xs font-semibold text-[#191C1F]">
+                        Select data plan{" "}
+                        <span className="font-normal text-[#656B72]">
+                          ({filteredDataPlans.length} of {dataPlans.length})
+                        </span>
+                      </label>
+                      {selectedDataPlan && (
+                        <span className="rounded-full bg-[#E7F7EE] px-3 py-1 text-[11px] font-semibold text-[#0B7A43]">
+                          Selected: {selectedDataPlan.databundle} ·{" "}
+                          {formatNgn(selectedDataPlan.amount)}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Data Plan Search & Tier Filter */}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="relative flex-1">
+                        <MagnifyingGlass
+                          size={14}
+                          weight="bold"
+                          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#656B72]"
+                        />
+                        <input
+                          type="text"
+                          inputMode="search"
+                          value={dataPlanQuery}
+                          onChange={(e) => setDataPlanQuery(e.target.value)}
+                          placeholder="Search bundles (e.g. 40GB, Unlimited, 5000)..."
+                          className="rumi-input min-h-[38px] py-1.5 pl-9 pr-8 text-xs"
+                        />
+                        {dataPlanQuery && (
                           <button
-                            key={plan.productId}
                             type="button"
-                            onClick={() => {
-                              setSelectedProductId(plan.productId);
-                              setTargetAmount(plan.amount);
-                            }}
-                            className={`flex min-h-[54px] items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-left text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] ${
-                              selected
-                                ? "border-[#191C1F] bg-[#191C1F] text-white"
-                                : "border-black/10 bg-[#F5F6F8] text-[#191C1F] [@media(hover:hover)]:hover:border-black/25"
+                            aria-label="Clear plan search"
+                            onClick={() => setDataPlanQuery("")}
+                            className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-[#656B72] hover:bg-black/5 hover:text-[#191C1F]"
+                          >
+                            <X size={12} weight="bold" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: "all", label: "All" },
+                            { id: "short", label: "Daily / Weekly" },
+                            { id: "monthly", label: "Monthly" },
+                            { id: "router", label: "Router / Mega" },
+                          ] as const
+                        ).map((tier) => (
+                          <button
+                            key={tier.id}
+                            type="button"
+                            onClick={() => setDataPlanTier(tier.id)}
+                            className={`rounded-full px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                              dataPlanTier === tier.id
+                                ? "bg-[#191C1F] text-white"
+                                : "bg-[#F5F6F8] text-[#525860] hover:bg-black/10 hover:text-[#191C1F]"
                             }`}
                           >
-                            <div className="min-w-0">
-                              <div className="truncate font-semibold">
-                                {plan.databundle}
-                              </div>
-                              <div
-                                className={`text-[11px] ${
-                                  selected ? "text-white/70" : "text-[#656B72]"
-                                }`}
-                              >
-                                {plan.validity || "Standard"}
-                              </div>
-                            </div>
-                            <span className="shrink-0 font-mono font-semibold">
-                              {formatNgn(plan.amount)}
-                            </span>
+                            {tier.label}
                           </button>
-                        );
-                      })}
+                        ))}
+                      </div>
                     </div>
+
+                    {loadingDataPlans ? (
+                      <div className="grid gap-2.5 sm:grid-cols-2">
+                        {[0, 1, 2, 3].map((idx) => (
+                          <div
+                            key={idx}
+                            className="h-[58px] animate-pulse rounded-2xl bg-[#F5F6F8]"
+                          />
+                        ))}
+                      </div>
+                    ) : filteredDataPlans.length === 0 ? (
+                      <div className="rounded-2xl bg-[#F5F6F8] px-4 py-6 text-center text-xs text-[#656B72]">
+                        No data bundles match your filter.{" "}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDataPlanQuery("");
+                            setDataPlanTier("all");
+                          }}
+                          className="font-semibold text-[#0075EB] hover:underline"
+                        >
+                          Show all plans
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid max-h-72 gap-2.5 overflow-y-auto overscroll-contain pr-0.5 sm:grid-cols-2">
+                        {filteredDataPlans.map((plan) => {
+                          const selected = selectedProductId === plan.productId;
+                          return (
+                            <button
+                              key={plan.productId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedProductId(plan.productId);
+                                setTargetAmount(plan.amount);
+                              }}
+                              className={`flex min-h-[54px] items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-left text-xs transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.98] ${
+                                selected
+                                  ? "border-[#191C1F] bg-[#191C1F] text-white"
+                                  : "border-black/10 bg-[#F5F6F8] text-[#191C1F] [@media(hover:hover)]:hover:border-black/25"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold">
+                                  {plan.databundle}
+                                </div>
+                                <div
+                                  className={`text-[11px] ${
+                                    selected ? "text-white/70" : "text-[#656B72]"
+                                  }`}
+                                >
+                                  {plan.validity || "Standard"}
+                                </div>
+                              </div>
+                              <span className="shrink-0 font-mono font-semibold">
+                                {formatNgn(plan.amount)}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </motion.div>
               )}
@@ -826,22 +1223,26 @@ export function CreatePotForm() {
                   <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                     <div className="space-y-1.5">
                       <label className="block text-xs font-semibold text-[#191C1F]">
-                        Recipient bank
+                        Recipient bank{" "}
+                        <span className="font-normal text-[#656B72]">
+                          (All Nigerian banks, A–Z)
+                        </span>
                       </label>
-                      <select
+                      <SearchableSelect
+                        ariaLabel="Select Nigerian bank"
+                        options={bankOptions}
                         value={bankCode}
-                        onChange={(e) => {
-                          setBankCode(e.target.value);
+                        onChange={(nextCode) => {
+                          setBankCode(nextCode);
                           setBankVerified(null);
                         }}
-                        className="rumi-input"
-                      >
-                        {banks.map((b) => (
-                          <option key={b.bank_code} value={b.bank_code}>
-                            {b.bank_name}
-                          </option>
-                        ))}
-                      </select>
+                        loading={loadingBanks}
+                        placeholder="Search any Nigerian bank..."
+                        searchPlaceholder="Search bank (e.g. GTBank, OPay, Access, Kuda)..."
+                        emptyText="No Nigerian bank matched your search"
+                        quickPicks={POPULAR_BANK_QUICK_PICKS}
+                        countLabel="Nigerian banks"
+                      />
                     </div>
 
                     <div className="space-y-1.5">
@@ -851,8 +1252,8 @@ export function CreatePotForm() {
                       <input
                         type="number"
                         inputMode="numeric"
-                        min={500}
-                        step={500}
+                        min={100}
+                        step={1}
                         required
                         value={targetAmount}
                         onChange={(e) => setTargetAmount(Number(e.target.value))}
@@ -861,11 +1262,40 @@ export function CreatePotForm() {
                     </div>
                   </div>
 
+                  {/* Quick Payout Amount Presets */}
+                  <div className="flex flex-wrap gap-1.5">
+                    {PAYOUT_AMOUNT_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setTargetAmount(preset)}
+                        className={`rounded-full px-3 py-1 font-mono text-xs font-semibold transition-colors ${
+                          targetAmount === preset
+                            ? "bg-[#191C1F] text-white"
+                            : "bg-[#F5F6F8] text-[#191C1F] hover:bg-black/10"
+                        }`}
+                      >
+                        {formatNgn(preset)}
+                      </button>
+                    ))}
+                  </div>
+
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                     <div className="min-w-0 flex-1 space-y-1.5">
-                      <label className="block text-xs font-semibold text-[#191C1F]">
-                        10-digit account number (Landlord / Vendor)
-                      </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs font-semibold text-[#191C1F]">
+                          10-digit account number (Landlord / Vendor)
+                        </label>
+                        <span
+                          className={`font-mono text-[11px] font-semibold ${
+                            accountNumber.length === 10
+                              ? "text-[#0B7A43]"
+                              : "text-[#656B72]"
+                          }`}
+                        >
+                          {accountNumber.length}/10
+                        </span>
+                      </div>
                       <input
                         type="text"
                         inputMode="numeric"
@@ -882,7 +1312,9 @@ export function CreatePotForm() {
                     </div>
                     <button
                       type="button"
-                      disabled={verifyingBank}
+                      disabled={
+                        verifyingBank || !bankCode || accountNumber.length !== 10
+                      }
                       onClick={handleVerifyBank}
                       className="rumi-pill-dark w-full px-6 py-3 text-xs sm:w-auto sm:py-3.5"
                     >
@@ -902,9 +1334,10 @@ export function CreatePotForm() {
                     </motion.div>
                   )}
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <label className="block text-xs font-semibold text-[#191C1F]">
-                      Transfer narration
+                      Transfer narration{" "}
+                      <span className="font-normal text-[#656B72]">(optional)</span>
                     </label>
                     <input
                       type="text"
@@ -913,6 +1346,22 @@ export function CreatePotForm() {
                       placeholder="e.g. Shared bill settlement"
                       className="rumi-input"
                     />
+                    <div className="flex flex-wrap gap-1.5">
+                      {PAYOUT_NARRATION_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setPayoutNarration(preset)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            payoutNarration === preset
+                              ? "bg-[#191C1F] text-white"
+                              : "bg-[#F5F6F8] text-[#525860] hover:bg-black/10 hover:text-[#191C1F]"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </motion.div>
               )}
@@ -1147,22 +1596,51 @@ export function CreatePotForm() {
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.06] pt-4">
-              <button
-                type="button"
-                disabled={roommates.length >= 25}
-                onClick={addRoommate}
-                className="rumi-pill-outline min-h-[38px] px-4 py-2 text-xs disabled:opacity-40"
-              >
-                <Plus size={14} weight="bold" />
-                <span>Add Share Slot</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={roommates.length >= 25}
+                  onClick={addRoommate}
+                  className="rumi-pill-outline min-h-[38px] px-4 py-2 text-xs disabled:opacity-40"
+                >
+                  <Plus size={14} weight="bold" />
+                  <span>Add Share Slot</span>
+                </button>
 
-              <div className="font-mono text-xs text-[#656B72]">
-                Total:{" "}
-                <span className="font-bold text-[#191C1F]">
-                  {formatNgn(splitMode === "equal" ? targetAmount : customSum)}
-                </span>{" "}
-                / {formatNgn(targetAmount)}
+                {splitMode === "custom" && customDiff !== 0 && (
+                  <button
+                    type="button"
+                    onClick={autoBalanceCustomShares}
+                    className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs text-[#0075EB]"
+                  >
+                    <span>Auto-balance equally</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-[#656B72]">
+                {splitMode === "custom" && (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-sans text-[11px] font-semibold ${
+                      customDiff === 0
+                        ? "bg-[#E7F7EE] text-[#0B7A43]"
+                        : "bg-[#FFF5DF] text-[#9A5B00]"
+                    }`}
+                  >
+                    {customDiff === 0
+                      ? "Balanced"
+                      : customDiff > 0
+                        ? `${formatNgn(customDiff)} left`
+                        : `Over by ${formatNgn(Math.abs(customDiff))}`}
+                  </span>
+                )}
+                <span>
+                  Total:{" "}
+                  <span className="font-bold text-[#191C1F]">
+                    {formatNgn(splitMode === "equal" ? targetAmount : customSum)}
+                  </span>{" "}
+                  / {formatNgn(targetAmount)}
+                </span>
               </div>
             </div>
           </div>

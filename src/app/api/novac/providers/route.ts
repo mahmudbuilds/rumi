@@ -1,40 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isNovacConfigured, novac } from "@/lib/novac";
-
-const FALLBACK_ELECTRICITY = [
-  { name: "IBEDC Prepaid (Ibadan Electric)", code: "IBEDC-PREPAID" },
-  { name: "EKEDC Prepaid (Eko Electric)", code: "EKEDC-PREPAID" },
-  { name: "IKEDC Prepaid (Ikeja Electric)", code: "IKEDC-PREPAID" },
-  { name: "AEDC Prepaid (Abuja Electric)", code: "AEDC-PREPAID" },
-  { name: "BEDC Prepaid (Benin Electric)", code: "BEDC-PREPAID" },
-];
-
-const FALLBACK_DATA_PROVIDERS = [
-  { name: "MTN Data", code: "D04D" },
-  { name: "Airtel Data", code: "D01D" },
-  { name: "Glo Data", code: "D03D" },
-  { name: "9mobile Data", code: "D02D" },
-];
-
-const FALLBACK_DATA_PLANS = [
-  { amount: 2500, databundle: "6GB Monthly Plan", productId: "MTN-6GB-30D", validity: "30 Days" },
-  { amount: 5000, databundle: "15GB Router Plan", productId: "MTN-15GB-30D", validity: "30 Days" },
-  { amount: 10000, databundle: "40GB Shared MiFi Plan", productId: "MTN-40GB-30D", validity: "30 Days" },
-  { amount: 15000, databundle: "75GB Flatmate Bundle", productId: "MTN-75GB-30D", validity: "30 Days" },
-];
-
-const FALLBACK_BANKS = [
-  { bank_name: "Guaranty Trust Bank (GTBank)", bank_code: "000013" },
-  { bank_name: "Access Bank", bank_code: "000014" },
-  { bank_name: "Zenith Bank", bank_code: "000015" },
-  { bank_name: "United Bank for Africa (UBA)", bank_code: "000004" },
-  { bank_name: "First Bank of Nigeria", bank_code: "000016" },
-  { bank_name: "Kuda Microfinance Bank", bank_code: "090267" },
-  { bank_name: "OPay Digital Services", bank_code: "100004" },
-  { bank_name: "PalmPay", bank_code: "100033" },
-  { bank_name: "Moniepoint MFB", bank_code: "090405" },
-  { bank_name: "Wema Bank", bank_code: "000017" },
-];
+import {
+  NIGERIAN_BANKS,
+  NIGERIAN_DATA_PROVIDERS,
+  NIGERIAN_ELECTRICITY_PROVIDERS,
+  getFallbackDataPlansForService,
+  sortBanksAlphabetically,
+  sortBillProvidersAlphabetically,
+  sortDataPlansByAmount,
+} from "@/lib/nigeria-catalog";
 
 export async function GET(req: NextRequest) {
   const type = req.nextUrl.searchParams.get("type") ?? "electricity";
@@ -51,17 +25,17 @@ export async function GET(req: NextRequest) {
     if (configured) {
       try {
         const res = await novac.getDataPlans(serviceId);
-        const plans = res.data?.dataPlans ?? [];
+        const plans = sortDataPlansByAmount(res.data?.dataPlans ?? []);
         if (plans.length > 0) {
           return NextResponse.json({ source: "novac_live", data: plans });
         }
       } catch {
-        // Fall through to sandbox catalog
+        // Fall through to network-specific Nigerian data catalog
       }
     }
     return NextResponse.json({
       source: "sandbox_catalog",
-      data: FALLBACK_DATA_PLANS,
+      data: sortDataPlansByAmount(getFallbackDataPlansForService(serviceId)),
     });
   }
 
@@ -70,15 +44,18 @@ export async function GET(req: NextRequest) {
       try {
         const res = await novac.getPayoutBanks("NG");
         if (res.success && Array.isArray(res.data) && res.data.length > 0) {
-          return NextResponse.json({ source: "novac_live", data: res.data });
+          return NextResponse.json({
+            source: "novac_live",
+            data: sortBanksAlphabetically(res.data),
+          });
         }
       } catch {
-        // Fall through to Nigerian banks catalog
+        // Fall through to complete Nigerian banks catalog
       }
     }
     return NextResponse.json({
       source: "sandbox_catalog",
-      data: FALLBACK_BANKS,
+      data: NIGERIAN_BANKS,
     });
   }
 
@@ -86,17 +63,22 @@ export async function GET(req: NextRequest) {
     if (configured) {
       try {
         const res = await novac.getBillProviders(type);
-        const providers = res.data?.billsPaymentProviders ?? [];
+        const providers = sortBillProvidersAlphabetically(
+          res.data?.billsPaymentProviders ?? [],
+        );
         if (providers.length > 0) {
           return NextResponse.json({ source: "novac_live", data: providers });
         }
       } catch {
-        // Fall through to curated provider catalog
+        // Fall through to full Nigerian providers catalog
       }
     }
     return NextResponse.json({
       source: "sandbox_catalog",
-      data: type === "electricity" ? FALLBACK_ELECTRICITY : FALLBACK_DATA_PROVIDERS,
+      data:
+        type === "electricity"
+          ? NIGERIAN_ELECTRICITY_PROVIDERS
+          : NIGERIAN_DATA_PROVIDERS,
     });
   }
 
