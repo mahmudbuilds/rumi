@@ -26,6 +26,7 @@ export function Navbar() {
 
   const isAuthPage = AUTH_ROUTES.some((route) => pathname.startsWith(route));
   const isHomePage = pathname === "/";
+  const isCreatePage = pathname.startsWith("/create");
   const isTransparentHeroNav = isHomePage && !scrolled;
 
   useEffect(() => {
@@ -129,15 +130,15 @@ export function Navbar() {
                 <span>Dashboard</span>
                 <ArrowRight size={14} weight="bold" />
               </Link>
-            ) : (
+            ) : !isCreatePage ? (
               <Link
                 href="/create"
-                className="rumi-pill-dark min-h-[40px] px-3.5 py-2 text-[13px] sm:min-h-[44px] sm:px-5 sm:py-2.5 sm:text-sm"
+                className="rumi-pill-dark hidden min-h-[44px] px-5 py-2.5 text-sm md:inline-flex"
               >
                 <Plus size={14} weight="bold" />
                 <span>Start a Pot</span>
               </Link>
-            )}
+            ) : null}
             <UserButton
               appearance={{
                 elements: {
