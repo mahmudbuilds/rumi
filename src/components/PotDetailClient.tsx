@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useAuth, useUser } from "@clerk/nextjs";
@@ -16,6 +16,7 @@ import {
   Copy,
   Lightning,
   LockKey,
+  QrCode,
   Receipt,
   ShareNetwork,
   ShieldCheck,
@@ -28,7 +29,9 @@ import {
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
+import { useTransactionHaptics } from "@/lib/useTransactionHaptics";
 import { useConvexConfigured } from "./ConvexClientProvider";
+import { PotQrModal } from "./PotQrModal";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -77,13 +80,55 @@ function PotDetailContent({ slug }: { slug: string }) {
   const [payingId, setPayingId] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
+  const [retryingFulfillment, setRetryingFulfillment] = useState(false);
   const [creatingVa, setCreatingVa] = useState(false);
   const [refunding, setRefunding] = useState(false);
   const [confirmRefund, setConfirmRefund] = useState(false);
   const [dismissShareCard, setDismissShareCard] = useState(false);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+
+  const { vibrateSuccess } = useTransactionHaptics();
+  const vibratedRedirectRef = useRef<string | null>(null);
+  const prevPotSnapshotRef = useRef<{
+    paidCount: number;
+    status: string;
+  } | null>(null);
+
+  // Vibrate on supported devices when returning from a verified Novac checkout
+  useEffect(() => {
+    if (paymentParam !== "verified") return;
+    const key = refParam || "verified";
+    if (vibratedRedirectRef.current === key) return;
+    vibratedRedirectRef.current = key;
+    vibrateSuccess();
+  }, [paymentParam, refParam, vibrateSuccess]);
+
+  // Vibrate on live Convex updates when a payment clears or pot auto-fulfills
+  useEffect(() => {
+    if (!data) return;
+    const livePaidCount = data.contributions.filter(
+      (c) => c.status === "paid",
+    ).length;
+    const liveStatus = data.pot.status;
+    const prev = prevPotSnapshotRef.current;
+
+    if (prev) {
+      const paymentCleared = livePaidCount > prev.paidCount;
+      const potFulfilled =
+        liveStatus === "fulfilled" && prev.status !== "fulfilled";
+      if (paymentCleared || potFulfilled) {
+        vibrateSuccess();
+      }
+    }
+
+    prevPotSnapshotRef.current = {
+      paidCount: livePaidCount,
+      status: liveStatus,
+    };
+  }, [data, vibrateSuccess]);
 
   const copyText = async (label: string, text: string) => {
     await navigator.clipboard.writeText(text);
@@ -218,6 +263,7 @@ function PotDetailContent({ slug }: { slug: string }) {
       if (!res.ok) {
         setActionError(json.error || "Verification failed.");
       } else if (json.verified) {
+        vibrateSuccess();
         setActionSuccess(
           `Payment ${transactionReference} confirmed. Your pot balance is up to date.`,
         );
@@ -256,6 +302,41 @@ function PotDetailContent({ slug }: { slug: string }) {
     }
   };
 
+  const handleRetryOrSyncFulfillment = async () => {
+    setActionError(null);
+    setActionSuccess(null);
+    setRetryingFulfillment(true);
+    try {
+      const res = await fetch(`/api/pots/${pot.slug}/retry`, {
+        method: "POST",
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setActionError(json.error || "Could not retry fulfillment.");
+      } else if (json.fulfillment?.status === "successful") {
+        vibrateSuccess();
+        setActionSuccess(
+          json.action === "synced"
+            ? "Fulfillment confirmed by Novac."
+            : "Fulfillment retried and completed successfully.",
+        );
+      } else if (json.fulfillment?.status === "pending") {
+        setActionSuccess(
+          "Fulfillment is still processing with Novac. Check back in a moment.",
+        );
+      } else {
+        setActionError(
+          json.fulfillment?.providerMessage ||
+            "Fulfillment attempt failed again. Check your Novac balance or refund contributors.",
+        );
+      }
+    } catch {
+      setActionError("Network error while contacting fulfillment service.");
+    } finally {
+      setRetryingFulfillment(false);
+    }
+  };
+
   const handleCancelAndRefund = async () => {
     setActionError(null);
     setActionSuccess(null);
@@ -268,6 +349,7 @@ function PotDetailContent({ slug }: { slug: string }) {
       if (!res.ok) {
         setActionError(json.error || "Refund request failed.");
       } else {
+        vibrateSuccess();
         setActionSuccess(
           `Pot cancelled. Refunds started for ${json.refundedCount} paid contributor(s).`,
         );
@@ -292,6 +374,15 @@ function PotDetailContent({ slug }: { slug: string }) {
           </Link>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setQrModalOpen(true)}
+              className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs sm:min-h-[40px] sm:px-4"
+            >
+              <QrCode size={14} weight="bold" />
+              <span>QR Code</span>
+            </button>
+
             <button
               type="button"
               onClick={() => copyText("link", shareUrl)}
@@ -351,7 +442,7 @@ function PotDetailContent({ slug }: { slug: string }) {
               </button>
             </div>
 
-            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="mt-4 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
               <a
                 href={`https://wa.me/?text=${whatsappText}`}
                 target="_blank"
@@ -361,6 +452,14 @@ function PotDetailContent({ slug }: { slug: string }) {
                 <WhatsappLogo size={16} weight="fill" />
                 <span>Share to WhatsApp Group</span>
               </a>
+              <button
+                type="button"
+                onClick={() => setQrModalOpen(true)}
+                className="rumi-pill-outline min-h-[42px] w-full px-5 py-2.5 text-xs sm:w-auto"
+              >
+                <QrCode size={15} weight="bold" />
+                <span>Generate QR Code</span>
+              </button>
               <button
                 type="button"
                 onClick={() => copyText("invite-banner", shareUrl)}
@@ -581,8 +680,98 @@ function PotDetailContent({ slug }: { slug: string }) {
           </div>
         </section>
 
-        {/* Fulfillment Receipt / Electricity Token */}
-        {pot.fulfillment && (
+        {/* Fulfillment Receipt / Pending / Failed Status Card */}
+        {pot.fulfillment && pot.fulfillment.status === "failed" ? (
+          <section className="mt-5 rounded-[22px] border border-[#B42318]/20 bg-[#FDECEC] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#B42318]">
+                <WarningCircle size={18} weight="fill" />
+                <span className="font-display text-sm font-bold">
+                  Auto-Fulfillment Needs Attention
+                </span>
+              </div>
+              <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#B42318]">
+                Failed
+              </span>
+            </div>
+
+            <p className="mt-3 break-words text-xs leading-relaxed text-[#7A271A]">
+              {pot.fulfillment.providerMessage ||
+                "The bill purchase or transfer did not complete. All roommate contributions remain safely recorded."}
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <span className="break-all font-mono text-[11px] text-[#7A271A]">
+                REF: {pot.fulfillment.reference}
+              </span>
+              {isOrganizer ? (
+                <button
+                  type="button"
+                  disabled={retryingFulfillment}
+                  onClick={handleRetryOrSyncFulfillment}
+                  className="rumi-pill-dark min-h-[40px] px-5 py-2 text-xs disabled:opacity-40"
+                >
+                  <ArrowsClockwise
+                    size={14}
+                    weight="bold"
+                    className={retryingFulfillment ? "animate-spin" : ""}
+                  />
+                  <span>
+                    {retryingFulfillment
+                      ? "Retrying Fulfillment..."
+                      : "Retry Fulfillment"}
+                  </span>
+                </button>
+              ) : (
+                <span className="text-[11px] font-medium text-[#7A271A]">
+                  Organizer {pot.creatorName} can retry fulfillment or refund everyone below.
+                </span>
+              )}
+            </div>
+          </section>
+        ) : pot.fulfillment && pot.fulfillment.status === "pending" ? (
+          <section className="mt-5 rounded-[22px] border border-[#0075EB]/20 bg-[#E8F3FF] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#0075EB]">
+                <Clock size={18} weight="bold" />
+                <span className="font-display text-sm font-bold">
+                  Fulfillment Processing with Novac
+                </span>
+              </div>
+              <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#0075EB]">
+                Pending
+              </span>
+            </div>
+
+            <p className="mt-3 break-words text-xs leading-relaxed text-[#1E3A5F]">
+              {pot.fulfillment.providerMessage ||
+                "Novac has accepted the fulfillment request and is finalizing delivery."}
+            </p>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <span className="break-all font-mono text-[11px] text-[#1E3A5F]">
+                REF: {pot.fulfillment.reference}
+              </span>
+              {isSignedIn && (
+                <button
+                  type="button"
+                  disabled={retryingFulfillment}
+                  onClick={handleRetryOrSyncFulfillment}
+                  className="rumi-pill-dark min-h-[40px] px-5 py-2 text-xs disabled:opacity-40"
+                >
+                  <ArrowsClockwise
+                    size={14}
+                    weight="bold"
+                    className={retryingFulfillment ? "animate-spin" : ""}
+                  />
+                  <span>
+                    {retryingFulfillment ? "Checking..." : "Check Status"}
+                  </span>
+                </button>
+              )}
+            </div>
+          </section>
+        ) : pot.fulfillment ? (
           <section className="mt-5 rounded-[22px] border border-[#0B7A43]/20 bg-[#E7F7EE] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[#0B7A43]">
@@ -635,7 +824,7 @@ function PotDetailContent({ slug }: { slug: string }) {
               </span>
             </div>
           </section>
-        )}
+        ) : null}
 
         {/* Account Required Banner for Signed-Out Contributors */}
         {!isSignedIn && pot.status === "collecting" && (
@@ -939,6 +1128,9 @@ function PotDetailContent({ slug }: { slug: string }) {
                 <div className="mt-1 break-words text-xs text-[#656B72]">
                   {pot.virtualAccount.accountName}
                 </div>
+                <div className="mt-2.5 border-t border-black/[0.06] pt-2 text-[11px] text-[#525860]">
+                  Transfers sent to this account are automatically verified and credited to the pot.
+                </div>
               </div>
             ) : (
               <div className="mt-3">
@@ -995,7 +1187,10 @@ function PotDetailContent({ slug }: { slug: string }) {
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={refunding || pot.status !== "collecting"}
+                  disabled={
+                    refunding ||
+                    (pot.status !== "collecting" && pot.status !== "failed")
+                  }
                   onClick={() => {
                     setConfirmRefund(false);
                     void handleCancelAndRefund();
@@ -1016,7 +1211,10 @@ function PotDetailContent({ slug }: { slug: string }) {
             ) : (
               <button
                 type="button"
-                disabled={refunding || pot.status !== "collecting"}
+                disabled={
+                  refunding ||
+                  (pot.status !== "collecting" && pot.status !== "failed")
+                }
                 onClick={() => setConfirmRefund(true)}
                 className="mt-4 inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#FDECEC] px-5 py-2.5 text-center font-display text-xs font-semibold text-[#B42318] transition-[background-color,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:w-auto [@media(hover:hover)]:hover:bg-[#FAD4D4]"
               >
@@ -1057,6 +1255,16 @@ function PotDetailContent({ slug }: { slug: string }) {
           </section>
         )}
       </div>
+
+      <PotQrModal
+        open={qrModalOpen}
+        onClose={() => setQrModalOpen(false)}
+        shareUrl={shareUrl}
+        potTitle={pot.title}
+        potSlug={pot.slug}
+        targetAmount={pot.targetAmount}
+        whatsappHref={`https://wa.me/?text=${whatsappText}`}
+      />
     </div>
   );
 }

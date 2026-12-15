@@ -77,6 +77,15 @@ export interface VerifyTransactionResponse {
       email?: string;
       name?: string;
     };
+    transferDetail?: {
+      bankCode?: string;
+      bankName?: string;
+      accountNumber?: string;
+      sessionId?: string;
+      creditAccountName?: string;
+      originatorName?: string;
+      originatorAccountNumber?: string;
+    };
   };
 }
 
@@ -268,6 +277,61 @@ export class NovacClient {
       `/api/v1/checkout/${encodeURIComponent(transactionRef)}/verify`,
       { keyType: "secret" },
     );
+  }
+
+  async verifyTransaction(
+    transactionRef: string,
+  ): Promise<VerifyTransactionResponse> {
+    return this.request<VerifyTransactionResponse>(
+      "GET",
+      `/api/v1/transaction/${encodeURIComponent(transactionRef)}/verify`,
+      { keyType: "secret" },
+    );
+  }
+
+  /**
+   * Verifies either a hosted checkout reference or a direct collection / VA
+   * bank-transfer reference by trying checkout verify first, then transaction verify.
+   */
+  async verifyPaymentReference(
+    transactionRef: string,
+  ): Promise<VerifyTransactionResponse> {
+    try {
+      const res = await this.verifyCheckoutTransaction(transactionRef);
+      if (res.status && res.data) {
+        return res;
+      }
+    } catch {
+      // Fall through to general transaction verify endpoint
+    }
+    return this.verifyTransaction(transactionRef);
+  }
+
+  async getWalletBalance(currency: "NGN" | "GHS" | "KES" | "USD" = "NGN") {
+    return this.request<{
+      success: boolean;
+      message: string;
+      data?: { currency: string; balance: number };
+    }>("GET", `/api/v1/balance/${encodeURIComponent(currency)}`, {
+      keyType: "secret",
+    });
+  }
+
+  async getTransferStatus(reference: string) {
+    return this.request<{
+      success: boolean;
+      message: string;
+      data?: {
+        reference?: string;
+        status?: string;
+        sessionId?: string;
+        fee?: number | string;
+        amount?: number | string;
+        providerResponseMessage?: string;
+      };
+    }>("GET", `/api/v1/transfers/${encodeURIComponent(reference)}`, {
+      keyType: "secret",
+    });
   }
 
   // ---- Payouts & Bank Verification ----
@@ -520,6 +584,43 @@ export class NovacClient {
       bills: true,
       body: { ...params, reference },
     });
+  }
+
+  async getBillTransactionDetails(reference: string) {
+    return this.request<{
+      code: number;
+      status: string;
+      message: string;
+      data?: {
+        reference?: string;
+        status?: string;
+        amount?: number;
+        fee?: number;
+        recipient?: string;
+        domain?: string;
+        token?: string;
+        units?: string | number;
+        processingResponseCode?: string;
+        processingResponseMessage?: string;
+      };
+    }>(
+      "GET",
+      `/api/v1/BillsPayment/details?reference=${encodeURIComponent(reference)}`,
+      { keyType: "secret", bills: true },
+    );
+  }
+
+  async getBillsBalance(currencyCode: "NGN" | string = "NGN") {
+    return this.request<{
+      code: number;
+      status: string;
+      message: string;
+      data?: { balance?: number; currency?: string };
+    }>(
+      "GET",
+      `/api/v1/External/balance/${encodeURIComponent(currencyCode)}`,
+      { keyType: "secret", bills: true },
+    );
   }
 }
 

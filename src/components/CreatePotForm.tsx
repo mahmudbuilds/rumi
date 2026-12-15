@@ -8,6 +8,7 @@ import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import {
   ArrowLeft,
   ArrowRight,
+  ArrowsClockwise,
   Bank,
   CheckCircle,
   Lightning,
@@ -187,7 +188,11 @@ export function CreatePotForm() {
   const [dataProvidersLoaded, setDataProvidersLoaded] = useState(false);
   const [dataServiceId, setDataServiceId] = useState("");
   const [dataPlans, setDataPlans] = useState<DataPlan[]>([]);
-  const [loadedPlansServiceId, setLoadedPlansServiceId] = useState("");
+  const [dataPlansSource, setDataPlansSource] = useState<
+    "novac_live" | "sandbox_catalog" | null
+  >(null);
+  const [dataPlansRefreshNonce, setDataPlansRefreshNonce] = useState(0);
+  const [loadedPlansKey, setLoadedPlansKey] = useState("");
   const [dataPlanQuery, setDataPlanQuery] = useState("");
   const [dataPlanTier, setDataPlanTier] = useState<DataPlanTier>("all");
   const [selectedProductId, setSelectedProductId] = useState("");
@@ -210,10 +215,13 @@ export function CreatePotForm() {
     category === "data" && dataProviders.length === 0 && !dataProvidersLoaded;
   const loadingBanks =
     category === "payout" && banks.length === 0 && !banksLoaded;
+  const activePlansKey = dataServiceId
+    ? `${dataServiceId}:${dataPlansRefreshNonce}`
+    : "";
   const loadingDataPlans =
     category === "data" &&
-    Boolean(dataServiceId) &&
-    loadedPlansServiceId !== dataServiceId;
+    Boolean(activePlansKey) &&
+    loadedPlansKey !== activePlansKey;
 
   const handleSelectDataProvider = (nextServiceId: string) => {
     setDataServiceId(nextServiceId);
@@ -329,29 +337,38 @@ export function CreatePotForm() {
   useEffect(() => {
     if (category !== "data" || !dataServiceId) return;
     let active = true;
+    const key = `${dataServiceId}:${dataPlansRefreshNonce}`;
     fetch(
-      `/api/novac/providers?type=dataplans&serviceId=${encodeURIComponent(dataServiceId)}`,
+      `/api/novac/providers?type=dataplans&serviceId=${encodeURIComponent(dataServiceId)}&t=${dataPlansRefreshNonce}`,
+      { cache: "no-store" },
     )
       .then((r) => r.json())
-      .then((res: { data?: DataPlan[] }) => {
-        if (!active || !res.data) return;
-        const sorted = [...res.data].sort((a, b) => a.amount - b.amount);
-        setDataPlans(sorted);
-        const defaultPlan =
-          sorted.find((p) => p.amount >= 5000 && p.amount <= 15000) ?? sorted[0];
-        if (defaultPlan) {
-          setSelectedProductId(defaultPlan.productId);
-          setTargetAmount(defaultPlan.amount);
-        }
-      })
+      .then(
+        (res: {
+          source?: "novac_live" | "sandbox_catalog";
+          data?: DataPlan[];
+        }) => {
+          if (!active || !res.data) return;
+          const sorted = [...res.data].sort((a, b) => a.amount - b.amount);
+          setDataPlans(sorted);
+          setDataPlansSource(res.source ?? null);
+          const defaultPlan =
+            sorted.find((p) => p.amount >= 5000 && p.amount <= 15000) ??
+            sorted[0];
+          if (defaultPlan) {
+            setSelectedProductId(defaultPlan.productId);
+            setTargetAmount(defaultPlan.amount);
+          }
+        },
+      )
       .catch(() => {})
       .finally(() => {
-        if (active) setLoadedPlansServiceId(dataServiceId);
+        if (active) setLoadedPlansKey(key);
       });
     return () => {
       active = false;
     };
-  }, [category, dataServiceId]);
+  }, [category, dataServiceId, dataPlansRefreshNonce]);
 
   const bankOptions = useMemo<SearchableOption[]>(
     () =>
@@ -1079,18 +1096,59 @@ export function CreatePotForm() {
 
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="block text-xs font-semibold text-[#191C1F]">
-                        Select data plan{" "}
-                        <span className="font-normal text-[#656B72]">
-                          ({filteredDataPlans.length} of {dataPlans.length})
-                        </span>
-                      </label>
-                      {selectedDataPlan && (
-                        <span className="rounded-full bg-[#E7F7EE] px-3 py-1 text-[11px] font-semibold text-[#0B7A43]">
-                          Selected: {selectedDataPlan.databundle} ·{" "}
-                          {formatNgn(selectedDataPlan.amount)}
-                        </span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="block text-xs font-semibold text-[#191C1F]">
+                          Select data plan{" "}
+                          <span className="font-normal text-[#656B72]">
+                            ({filteredDataPlans.length} of {dataPlans.length})
+                          </span>
+                        </label>
+                        {dataPlansSource && !loadingDataPlans && (
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
+                              dataPlansSource === "novac_live"
+                                ? "bg-[#E7F7EE] text-[#0B7A43]"
+                                : "bg-[#FFF5DF] text-[#9A5B00]"
+                            }`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                dataPlansSource === "novac_live"
+                                  ? "bg-[#0B7A43]"
+                                  : "bg-[#9A5B00]"
+                              }`}
+                            />
+                            {dataPlansSource === "novac_live"
+                              ? "Live Novac plans"
+                              : "Offline catalog fallback"}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={loadingDataPlans || !dataServiceId}
+                          onClick={() =>
+                            setDataPlansRefreshNonce((n) => n + 1)
+                          }
+                          className="inline-flex min-h-[30px] items-center gap-1.5 rounded-full border border-black/10 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#191C1F] transition hover:border-black/25 active:scale-[0.97] disabled:opacity-45"
+                        >
+                          <ArrowsClockwise
+                            size={12}
+                            weight="bold"
+                            className={loadingDataPlans ? "animate-spin" : ""}
+                          />
+                          <span>
+                            {loadingDataPlans ? "Syncing..." : "Refresh plans"}
+                          </span>
+                        </button>
+                        {selectedDataPlan && (
+                          <span className="rounded-full bg-[#E7F7EE] px-3 py-1 text-[11px] font-semibold text-[#0B7A43]">
+                            Selected: {selectedDataPlan.databundle} ·{" "}
+                            {formatNgn(selectedDataPlan.amount)}
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Data Plan Search & Tier Filter */}

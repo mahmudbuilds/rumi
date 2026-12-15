@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
     }
 
     const { contribution, pot } = existing;
-    const verification = await novac.verifyCheckoutTransaction(reference);
+    const verification = await novac.verifyPaymentReference(reference);
     const data = verification.data;
 
     const isValid =

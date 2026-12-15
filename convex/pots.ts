@@ -202,6 +202,56 @@ export const getContributionByReference = query({
   },
 });
 
+export const getByVirtualAccount = query({
+  args: {
+    accountNumber: v.optional(v.string()),
+    reference: v.optional(v.string()),
+  },
+  returns: v.union(v.null(), potDocValidator),
+  handler: async (ctx, args) => {
+    const accountNumber = args.accountNumber?.trim();
+    if (accountNumber) {
+      const byAccount = await ctx.db
+        .query("pots")
+        .withIndex("by_virtualAccountNumber", (q) =>
+          q.eq("virtualAccount.accountNumber", accountNumber),
+        )
+        .first();
+      if (byAccount) return byAccount;
+    }
+
+    const reference = args.reference?.trim();
+    if (reference) {
+      const byRef = await ctx.db
+        .query("pots")
+        .withIndex("by_virtualAccountReference", (q) =>
+          q.eq("virtualAccount.reference", reference),
+        )
+        .first();
+      if (byRef) return byRef;
+    }
+
+    return null;
+  },
+});
+
+export const getByFulfillmentReference = query({
+  args: {
+    reference: v.string(),
+  },
+  returns: v.union(v.null(), potDocValidator),
+  handler: async (ctx, args) => {
+    const reference = args.reference.trim();
+    if (!reference) return null;
+    return await ctx.db
+      .query("pots")
+      .withIndex("by_fulfillmentReference", (q) =>
+        q.eq("fulfillment.reference", reference),
+      )
+      .first();
+  },
+});
+
 export const createPot = mutation({
   args: {
     slug: v.string(),
@@ -550,6 +600,158 @@ export const recordVerifiedPayment = mutation({
   },
 });
 
+export const recordVirtualAccountDeposit = mutation({
+  args: {
+    potId: v.id("pots"),
+    transactionReference: v.string(),
+    amount: v.number(),
+    originatorName: v.optional(v.string()),
+    channel: v.optional(v.string()),
+    domain: v.optional(v.string()),
+  },
+  returns: v.object({
+    alreadyProcessed: v.boolean(),
+    shouldFulfill: v.boolean(),
+    potId: v.id("pots"),
+    potSlug: v.string(),
+    collectedAmount: v.number(),
+    targetAmount: v.number(),
+    contributionId: v.id("contributions"),
+  }),
+  handler: async (ctx, args) => {
+    const existingByRef = await ctx.db
+      .query("contributions")
+      .withIndex("by_transactionReference", (q) =>
+        q.eq("transactionReference", args.transactionReference),
+      )
+      .first();
+
+    const pot = await ctx.db.get(args.potId);
+    if (!pot) {
+      throw new Error("Pot not found for virtual account deposit");
+    }
+
+    if (existingByRef && existingByRef.status === "paid") {
+      return {
+        alreadyProcessed: true,
+        shouldFulfill: false,
+        potId: pot._id,
+        potSlug: pot.slug,
+        collectedAmount: pot.collectedAmount,
+        targetAmount: pot.targetAmount,
+        contributionId: existingByRef._id,
+      };
+    }
+
+    const allContribs = await ctx.db
+      .query("contributions")
+      .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+      .take(100);
+
+    const unpaid = allContribs.filter(
+      (c) => c.status !== "paid" && c.status !== "refunded",
+    );
+    const isSlotOpen = (c: (typeof unpaid)[number]) =>
+      c.isOpenSlot === true || (!c.claimedByUserId && !c.roommateEmail);
+
+    // Prefer an open slot whose expectedAmount matches the transfer, then any unpaid exact match
+    const exactMatch =
+      unpaid.find((c) => isSlotOpen(c) && c.expectedAmount === args.amount) ??
+      unpaid.find((c) => c.expectedAmount === args.amount);
+
+    const senderName = args.originatorName?.trim();
+    let matchedId: typeof allContribs[number]["_id"];
+
+    if (exactMatch) {
+      matchedId = exactMatch._id;
+      await ctx.db.patch(exactMatch._id, {
+        status: "paid",
+        paidAmount: args.amount,
+        transactionReference: args.transactionReference,
+        novacChannel: args.channel ?? "banktransfer",
+        novacDomain: args.domain ?? "test",
+        paidAt: Date.now(),
+        ...(isSlotOpen(exactMatch)
+          ? {
+              isOpenSlot: false,
+              ...(senderName ? { roommateName: senderName } : {}),
+            }
+          : {}),
+      });
+    } else {
+      matchedId = await ctx.db.insert("contributions", {
+        potId: pot._id,
+        potSlug: pot.slug,
+        roommateName: senderName || "Bank Transfer Contributor",
+        isOpenSlot: false,
+        expectedAmount: args.amount,
+        paidAmount: args.amount,
+        status: "paid",
+        transactionReference: args.transactionReference,
+        novacChannel: args.channel ?? "banktransfer",
+        novacDomain: args.domain ?? "test",
+        paidAt: Date.now(),
+      });
+    }
+
+    const newCollected =
+      allContribs.reduce((sum, item) => {
+        if (exactMatch && item._id === exactMatch._id) return sum + args.amount;
+        return item.status === "paid" ? sum + item.paidAmount : sum;
+      }, 0) + (exactMatch ? 0 : args.amount);
+
+    const reachedGoal =
+      newCollected >= pot.targetAmount && pot.status === "collecting";
+
+    await ctx.db.patch(pot._id, {
+      collectedAmount: newCollected,
+      status: reachedGoal ? "fulfilling" : pot.status,
+    });
+
+    return {
+      alreadyProcessed: false,
+      shouldFulfill: reachedGoal,
+      potId: pot._id,
+      potSlug: pot.slug,
+      collectedAmount: newCollected,
+      targetAmount: pot.targetAmount,
+      contributionId: matchedId,
+    };
+  },
+});
+
+export const prepareFulfillmentRetry = mutation({
+  args: {
+    potId: v.id("pots"),
+  },
+  returns: v.object({
+    potId: v.id("pots"),
+    slug: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const pot = await ctx.db.get(args.potId);
+    if (!pot) throw new Error("Pot not found");
+    if (pot.status === "fulfilled") {
+      throw new Error("This pot has already been fulfilled.");
+    }
+    if (pot.status === "refunding" || pot.status === "refunded") {
+      throw new Error("Cannot retry a refunded pot.");
+    }
+    if (pot.status === "fulfilling") {
+      throw new Error("Fulfillment is already in progress for this pot.");
+    }
+    if (pot.collectedAmount < pot.targetAmount) {
+      throw new Error("Pot has not reached 100% funding yet.");
+    }
+
+    await ctx.db.patch(args.potId, {
+      status: "fulfilling",
+    });
+
+    return { potId: pot._id, slug: pot.slug };
+  },
+});
+
 export const recordFulfillment = mutation({
   args: {
     potId: v.id("pots"),
@@ -561,7 +763,11 @@ export const recordFulfillment = mutation({
     if (!pot) throw new Error("Pot not found");
 
     const nextStatus =
-      args.fulfillment.status === "failed" ? "failed" : "fulfilled";
+      args.fulfillment.status === "failed"
+        ? "failed"
+        : args.fulfillment.status === "pending"
+          ? "fulfilling"
+          : "fulfilled";
 
     await ctx.db.patch(args.potId, {
       status: nextStatus,

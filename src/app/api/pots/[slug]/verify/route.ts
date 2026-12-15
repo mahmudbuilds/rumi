@@ -45,7 +45,7 @@ export async function POST(
       );
     }
 
-    const verification = await novac.verifyCheckoutTransaction(reference);
+    const verification = await novac.verifyPaymentReference(reference);
     const data = verification.data;
     const isValid =
       verification.status === true &&

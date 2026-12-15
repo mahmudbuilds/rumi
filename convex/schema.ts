@@ -31,8 +31,11 @@ export const auditEventTypeValidator = v.union(
   v.literal("meter_validated"),
   v.literal("bank_verified"),
   v.literal("virtual_account_created"),
+  v.literal("virtual_account_deposit"),
   v.literal("bill_purchased"),
   v.literal("payout_initiated"),
+  v.literal("payout_webhook"),
+  v.literal("fulfillment_retry"),
   v.literal("refund_initiated"),
   v.literal("error"),
 );
@@ -112,7 +115,10 @@ export default defineSchema({
   })
     .index("by_slug", ["slug"])
     .index("by_status", ["status"])
-    .index("by_createdAt", ["createdAt"]),
+    .index("by_createdAt", ["createdAt"])
+    .index("by_virtualAccountNumber", ["virtualAccount.accountNumber"])
+    .index("by_virtualAccountReference", ["virtualAccount.reference"])
+    .index("by_fulfillmentReference", ["fulfillment.reference"]),
 
   contributions: defineTable({
     potId: v.id("pots"),
