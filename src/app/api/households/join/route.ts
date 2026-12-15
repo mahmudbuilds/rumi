@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import { createConvexServerToken } from "@/lib/convex-server";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,23 +23,42 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = (await req.json()) as {
+    const rl = checkRateLimit(
+      `household-join:${authResult.user.userId}`,
+      12,
+      10 * 60 * 1000,
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many join attempts. Please wait a few minutes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
+
+    const parsed = await parseJsonObject<{
       inviteCode?: string;
       slug?: string;
-    };
+    }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
 
     const inviteCode = body.inviteCode?.trim().toUpperCase() ?? "";
     const slug = body.slug?.trim() ?? "";
 
-    if (!inviteCode && !slug) {
+    // Always require a valid invite code — never allow joining by public slug alone
+    if (!inviteCode || inviteCode.length < 4) {
       return NextResponse.json(
-        { error: "Enter a household invite code or use an invite link." },
+        {
+          error:
+            "A valid household invite code is required to join. Ask your flat admin for the code or full invite link.",
+        },
         { status: 400 },
       );
     }
 
     const joined = await fetchMutation(api.households.joinHousehold, {
-      ...(inviteCode ? { inviteCode } : {}),
+      serverToken: createConvexServerToken(),
+      inviteCode,
       ...(slug ? { slug } : {}),
       userId: authResult.user.userId,
       name: authResult.user.fullName,

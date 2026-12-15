@@ -2,8 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
+import { createConvexServerToken } from "@/lib/convex-server";
 import { formatNgn } from "@/lib/format";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
+import { resolveAppOrigin } from "@/lib/payment-verification";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST(
   req: NextRequest,
@@ -22,16 +29,31 @@ export async function POST(
       );
     }
 
+    const rl = checkRateLimit(
+      `remind:${authResult.user.userId}`,
+      10,
+      5 * 60 * 1000,
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many reminders sent. Please wait a few minutes." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
+
     const { slug } = await context.params;
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found." }, { status: 404 });
     }
 
     const { pot, contributions } = record;
-    if (pot.status !== "collecting") {
+    if (pot.archivedAt !== undefined || pot.status !== "collecting") {
       return NextResponse.json(
-        { error: "Reminders can only be sent while a pot is collecting." },
+        { error: "Reminders can only be sent while a pot is active and collecting." },
         { status: 400 },
       );
     }
@@ -51,17 +73,21 @@ export async function POST(
 
     if (!isOrganizer && !isParticipant) {
       return NextResponse.json(
-        { error: "Only the pot organizer or a participant can send reminders." },
+        {
+          error: "Only the pot organizer or a participant can send reminders.",
+        },
         { status: 403 },
       );
     }
 
-    const body = (await req.json()) as {
+    const parsed = await parseJsonObject<{
       contributionId?: string;
       remindAll?: boolean;
       channel?: "in_app" | "whatsapp" | "copy";
       customMessage?: string;
-    };
+    }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
 
     const unpaid = contributions.filter(
       (c) => c.status !== "paid" && c.status !== "refunded",
@@ -92,9 +118,7 @@ export async function POST(
         ? body.channel
         : "in_app";
 
-    const appOrigin =
-      process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
-      req.nextUrl.origin;
+    const appOrigin = resolveAppOrigin(req);
     const potUrl = `${appOrigin}/pot/${pot.slug}`;
 
     const defaultMessage =
@@ -104,9 +128,13 @@ export async function POST(
             .map((t) => `${t.roommateName} (${formatNgn(t.expectedAmount)})`)
             .join(", ")}. Pay via Novac here: ${potUrl}`;
 
-    const finalMessage = body.customMessage?.trim() || defaultMessage;
+    const finalMessage = (body.customMessage?.trim() || defaultMessage).slice(
+      0,
+      500,
+    );
 
     const result = await fetchMutation(api.pots.recordPaymentReminder, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       contributionIds: targets.map((t) => t._id),
       sentByUserId: authResult.user.userId,
@@ -116,6 +144,7 @@ export async function POST(
     });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       potSlug: pot.slug,
       eventType: "payment_reminder_sent",
@@ -140,12 +169,11 @@ export async function POST(
       whatsappUrl,
     });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error ? err.message : "Failed to send reminder.",
-      },
-      { status: 500 },
-    );
+    const message =
+      err instanceof Error ? err.message : "Failed to send reminder.";
+    const status = message.toLowerCase().includes("within the last minute")
+      ? 429
+      : 500;
+    return NextResponse.json({ error: message }, { status });
   }
 }

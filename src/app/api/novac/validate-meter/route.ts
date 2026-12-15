@@ -1,15 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
+import { createConvexServerToken } from "@/lib/convex-server";
 import { NovacApiError, isNovacConfigured, novac } from "@/lib/novac";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 async function safeAuditLog(
-  payload: Parameters<typeof fetchMutation<typeof api.audit.logEvent>>[1],
+  payload: Omit<
+    Parameters<typeof fetchMutation<typeof api.audit.logEvent>>[1],
+    "serverToken"
+  >,
 ) {
   if (!isServerConvexConfigured()) return;
   try {
-    await fetchMutation(api.audit.logEvent, payload);
+    await fetchMutation(api.audit.logEvent, {
+      ...payload,
+      serverToken: createConvexServerToken(),
+    });
   } catch {
     // Non-blocking audit write
   }
@@ -24,27 +36,56 @@ export async function POST(req: NextRequest) {
       return authResult.response;
     }
 
-    const body = (await req.json()) as {
+    const rl = checkRateLimit(
+      `validate-meter:${authResult.user.userId}`,
+      20,
+      60 * 1000,
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many meter validation attempts. Try again shortly." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
+
+    const parsed = await parseJsonObject<{
       serviceId?: string;
       meterNumber?: string;
       providerName?: string;
-    };
+    }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
 
     const serviceId = body.serviceId?.trim();
     const meterNumber = body.meterNumber?.trim();
 
-    if (!serviceId || !meterNumber || meterNumber.length < 6) {
+    if (!serviceId || !meterNumber || !/^\d{6,20}$/.test(meterNumber)) {
       return NextResponse.json(
-        { error: "Provide a valid Disco provider and meter number (6+ digits)." },
+        {
+          error:
+            "Provide a valid Disco provider and numeric meter number (6–20 digits).",
+        },
         { status: 400 },
       );
     }
 
-    const { configured, mode } = isNovacConfigured();
+    const { configured, liveKeyRejected } = isNovacConfigured();
+    if (liveKeyRejected) {
+      return NextResponse.json(
+        {
+          error:
+            "Live Novac keys are blocked. Configure Novac Test API keys (nc_testpk_ / nc_testsk_).",
+        },
+        { status: 403 },
+      );
+    }
 
     if (configured) {
       try {
-        const res = await novac.validateElectricityMeter(serviceId, meterNumber);
+        const res = await novac.validateElectricityMeter(
+          serviceId,
+          meterNumber,
+        );
         const detail = res.data?.detail;
         if (detail && detail.name) {
           await safeAuditLog({
@@ -52,12 +93,12 @@ export async function POST(req: NextRequest) {
             endpoint: "POST /api/v1/BillsPayment/validatemeternumber",
             reference: meterNumber,
             status: "success",
-            summary: `Validated meter ${meterNumber} for ${detail.name}`,
+            summary: `Validated meter ${meterNumber} for ${detail.name} via Novac Test API`,
             payloadPreview: JSON.stringify(detail).slice(0, 350),
           });
 
           return NextResponse.json({
-            source: "novac_live",
+            source: "novac_test",
             detail: {
               name: detail.name,
               address: detail.address || "Nigeria",
@@ -66,6 +107,14 @@ export async function POST(req: NextRequest) {
             },
           });
         }
+
+        await safeAuditLog({
+          eventType: "meter_validated",
+          endpoint: "POST /api/v1/BillsPayment/validatemeternumber",
+          reference: meterNumber,
+          status: "pending",
+          summary: `Novac Test meter lookup returned no customer detail: ${res.message || "empty response"}`,
+        });
       } catch (err) {
         const msg =
           err instanceof NovacApiError
@@ -78,20 +127,16 @@ export async function POST(req: NextRequest) {
           eventType: "meter_validated",
           endpoint: "POST /api/v1/BillsPayment/validatemeternumber",
           reference: meterNumber,
-          status: mode === "live" ? "error" : "pending",
-          summary: `Novac meter lookup returned: ${msg}`,
+          status: "pending",
+          summary: `Novac Test meter lookup returned: ${msg}`,
         });
-
-        if (mode === "live") {
-          return NextResponse.json({ error: msg }, { status: 400 });
-        }
       }
     }
 
-    // Deterministic sandbox preview so users can test meter flow before IP whitelist
+    // Deterministic Novac Test Mode sandbox preview fallback
     const sandboxDetail = {
-      name: `VERIFIED METER HOLDER (${meterNumber.slice(-4)})`,
-      address: "Nigeria",
+      name: `TEST METER HOLDER (${meterNumber.slice(-4)})`,
+      address: "Nigeria (Test Sandbox)",
       meterNumber,
       minimumAmount: 1000,
     };
@@ -110,7 +155,10 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to validate meter" },
+      {
+        error:
+          err instanceof Error ? err.message : "Failed to validate meter",
+      },
       { status: 500 },
     );
   }

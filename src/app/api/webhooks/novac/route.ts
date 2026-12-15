@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
+import { createConvexServerToken } from "@/lib/convex-server";
 import {
+  extractTrustedWebhookIp,
   isAllowedNovacWebhookIp,
   isNovacSuccessfulStatus,
   novac,
@@ -39,22 +41,16 @@ interface NovacWebhookPayload {
 }
 
 /**
- * Novac Official Webhook Endpoint.
- * 1. Validates source IP against 18.233.137.110 (configurable via NOVAC_WEBHOOK_ALLOWED_IPS).
+ * Novac Test API Official Webhook Endpoint.
+ * 1. Validates trusted proxy source IP against 18.233.137.110 (configurable via NOVAC_WEBHOOK_ALLOWED_IPS).
  * 2. Never trusts raw webhook body alone — verifies via Novac Verify / Transfers API.
- * 3. Handles:
- *    - Hosted Checkout share contributions (idempotent)
- *    - Dedicated Pot Virtual Account incoming bank transfers (idempotent)
- *    - Payout transfer final status webhooks (notify: "payout")
- * 4. Always returns HTTP 200 OK quickly to prevent Novac retry storms.
+ * 3. Only attributes Virtual Account deposits from verified Novac API transfer details.
+ * 4. Guards against late payments on settled/refunded pots and catches fulfillment errors cleanly.
  */
 export async function POST(req: NextRequest) {
-  const rawIp =
-    req.headers.get("x-forwarded-for") ||
-    req.headers.get("x-real-ip") ||
-    "";
+  const sourceIp = extractTrustedWebhookIp(req.headers);
 
-  if (!isAllowedNovacWebhookIp(rawIp)) {
+  if (!isAllowedNovacWebhookIp(sourceIp)) {
     return NextResponse.json(
       { received: false, error: "Forbidden webhook source IP" },
       { status: 403 },
@@ -74,11 +70,12 @@ export async function POST(req: NextRequest) {
     payload.data?.transactionReference || payload.data?.reference || "";
 
   await fetchMutation(api.audit.logEvent, {
+    serverToken: createConvexServerToken(),
     eventType: "webhook_received",
     endpoint: "POST /api/webhooks/novac",
     reference: reference || undefined,
-    status: notifyType === "successful" ? "success" : "pending",
-    summary: `Received Novac webhook notify=${notify} type=${notifyType} from IP ${rawIp || "local"}`,
+    status: isNovacSuccessfulStatus(notifyType) ? "success" : "pending",
+    summary: `Received Novac webhook notify=${notify} type=${notifyType} from IP ${sourceIp || "local"}`,
     payloadPreview: JSON.stringify(payload).slice(0, 400),
   });
 
@@ -86,6 +83,7 @@ export async function POST(req: NextRequest) {
   if (notify === "payout" && reference) {
     try {
       const pot = await fetchQuery(api.pots.getByFulfillmentReference, {
+        serverToken: createConvexServerToken(),
         reference,
       });
 
@@ -95,14 +93,14 @@ export async function POST(req: NextRequest) {
           transferCheck.data?.status ?? notifyType,
         ).toLowerCase();
 
-        const nextStatus =
-          remoteStatus === "successful"
-            ? ("successful" as const)
-            : remoteStatus === "failed" || remoteStatus === "reversed"
-              ? ("failed" as const)
-              : ("pending" as const);
+        const nextStatus = isNovacSuccessfulStatus(remoteStatus)
+          ? ("successful" as const)
+          : remoteStatus === "failed" || remoteStatus === "reversed"
+            ? ("failed" as const)
+            : ("pending" as const);
 
         await fetchMutation(api.pots.recordFulfillment, {
+          serverToken: createConvexServerToken(),
           potId: pot._id,
           fulfillment: {
             ...pot.fulfillment,
@@ -120,6 +118,7 @@ export async function POST(req: NextRequest) {
         });
 
         await fetchMutation(api.audit.logEvent, {
+          serverToken: createConvexServerToken(),
           potId: pot._id,
           potSlug: pot.slug,
           eventType: "payout_webhook",
@@ -137,6 +136,7 @@ export async function POST(req: NextRequest) {
       }
     } catch (err) {
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         eventType: "error",
         endpoint: "POST /api/webhooks/novac",
         reference,
@@ -156,6 +156,7 @@ export async function POST(req: NextRequest) {
   ) {
     try {
       const existing = await fetchQuery(api.pots.getContributionByReference, {
+        serverToken: createConvexServerToken(),
         transactionReference: reference,
       });
 
@@ -163,24 +164,45 @@ export async function POST(req: NextRequest) {
         // 2a. Hosted checkout contribution
         const verification = await novac.verifyPaymentReference(reference);
         const data = verification.data;
+        const remoteRef = data?.transactionReference?.trim() ?? "";
+        const remoteCurrency = data?.currency?.trim().toUpperCase() ?? "";
+        const remoteDomain = data?.domain?.trim().toLowerCase() ?? "test";
+        const verifiedAmount = Number(data?.amount);
 
         const isValid =
           verification.status === true &&
           isNovacSuccessfulStatus(data?.status) &&
-          (!data?.transactionReference ||
-            data.transactionReference.trim() === reference) &&
-          (data?.currency?.toUpperCase() ?? "NGN") === "NGN" &&
-          Number(data?.amount) >= existing.contribution.expectedAmount;
+          remoteRef === reference &&
+          remoteCurrency === "NGN" &&
+          remoteDomain === "test" &&
+          Number.isFinite(verifiedAmount) &&
+          verifiedAmount >= existing.contribution.expectedAmount;
 
         if (isValid) {
           const recorded = await fetchMutation(api.pots.recordVerifiedPayment, {
+            serverToken: createConvexServerToken(),
             transactionReference: reference,
-            amount: Number(data.amount),
+            amount: verifiedAmount,
             channel: data.channel || payload.data?.channel || "banktransfer",
-            domain: data.domain || "test",
+            domain: "test",
           });
 
+          if (recorded.latePayment) {
+            await fetchMutation(api.audit.logEvent, {
+              serverToken: createConvexServerToken(),
+              potId: recorded.potId,
+              potSlug: recorded.potSlug,
+              eventType: "late_payment",
+              endpoint: "POST /api/webhooks/novac",
+              reference,
+              status: "error",
+              summary: `Late webhook payment NGN ${verifiedAmount.toLocaleString()} arrived after pot status became "${recorded.potStatus}" — not credited`,
+            });
+            return NextResponse.json({ received: true });
+          }
+
           await fetchMutation(api.audit.logEvent, {
+            serverToken: createConvexServerToken(),
             potId: recorded.potId,
             potSlug: recorded.potSlug,
             eventType: "checkout_verified",
@@ -189,78 +211,105 @@ export async function POST(req: NextRequest) {
             status: "success",
             summary: recorded.alreadyProcessed
               ? `Duplicate webhook safely skipped (idempotent) for ${reference}`
-              : `Webhook server-verified NGN ${Number(data.amount).toLocaleString()} and updated pot`,
+              : `Webhook server-verified NGN ${verifiedAmount.toLocaleString()} and updated pot`,
           });
 
           if (recorded.shouldFulfill) {
-            await executePotFulfillment(recorded.potSlug);
+            try {
+              await executePotFulfillment(recorded.potSlug);
+            } catch (fulfillErr) {
+              await fetchMutation(api.pots.recordFulfillment, {
+                serverToken: createConvexServerToken(),
+                potId: recorded.potId,
+                fulfillment: {
+                  reference: `ERR-${reference.slice(-12)}`,
+                  status: "failed",
+                  providerMessage:
+                    fulfillErr instanceof Error
+                      ? fulfillErr.message
+                      : "Unexpected fulfillment error",
+                  completedAt: Date.now(),
+                  mode: "sandbox_simulated",
+                },
+              });
+            }
           }
         }
       } else {
         // 2b. Dedicated Pot Virtual Account incoming bank transfer
         const verification = await novac.verifyPaymentReference(reference);
         const data = verification.data;
-
+        const remoteCurrency = data?.currency?.trim().toUpperCase() ?? "";
+        const remoteDomain = data?.domain?.trim().toLowerCase() ?? "test";
         const verifiedAmount = Number(data?.amount ?? 0);
+
         const isVerifiedSuccess =
           verification.status === true &&
           isNovacSuccessfulStatus(data?.status) &&
-          (data?.currency?.toUpperCase() ?? "NGN") === "NGN" &&
+          remoteCurrency === "NGN" &&
+          remoteDomain === "test" &&
           Number.isFinite(verifiedAmount) &&
           verifiedAmount > 0;
 
-        if (isVerifiedSuccess) {
-          const candidateAccountNumber =
-            data.transferDetail?.accountNumber ||
-            payload.data?.transferDetail?.accountNumber ||
-            payload.data?.accountNumber ||
-            payload.data?.account_number ||
-            undefined;
+        // Strictly trust ONLY the verified transferDetail.accountNumber from Novac API
+        const verifiedAccountNumber = data?.transferDetail?.accountNumber?.trim();
 
-          const candidateVaRef =
-            payload.data?.virtualAccountReference ||
-            payload.data?.reference ||
-            undefined;
-
+        if (isVerifiedSuccess && verifiedAccountNumber) {
           const matchedPot = await fetchQuery(api.pots.getByVirtualAccount, {
-            ...(candidateAccountNumber
-              ? { accountNumber: candidateAccountNumber }
-              : {}),
-            ...(candidateVaRef ? { reference: candidateVaRef } : {}),
+            serverToken: createConvexServerToken(),
+            accountNumber: verifiedAccountNumber,
           });
 
-          if (matchedPot) {
+          if (
+            matchedPot &&
+            matchedPot.virtualAccount?.accountNumber === verifiedAccountNumber
+          ) {
             const originatorName =
               data.transferDetail?.originatorName ||
-              payload.data?.transferDetail?.originatorName ||
               data.customer?.name ||
-              payload.data?.customer?.name ||
               undefined;
 
+            const verifiedRef = data.transactionReference?.trim() || reference;
             const recorded = await fetchMutation(
               api.pots.recordVirtualAccountDeposit,
               {
+                serverToken: createConvexServerToken(),
                 potId: matchedPot._id,
-                transactionReference: data.transactionReference || reference,
+                transactionReference: verifiedRef,
                 amount: verifiedAmount,
                 originatorName,
-                channel: data.channel || payload.data?.channel || "banktransfer",
-                domain: data.domain || payload.data?.domain || "test",
+                channel: data.channel || "banktransfer",
+                domain: "test",
               },
             );
 
+            if (recorded.latePayment) {
+              await fetchMutation(api.audit.logEvent, {
+                serverToken: createConvexServerToken(),
+                potId: recorded.potId,
+                potSlug: recorded.potSlug,
+                eventType: "late_payment",
+                endpoint: "POST /api/webhooks/novac (virtual-account)",
+                reference: verifiedRef,
+                status: "error",
+                summary: `Late bank transfer NGN ${verifiedAmount.toLocaleString()} arrived on closed pot (${recorded.potStatus}) — not credited`,
+              });
+              return NextResponse.json({ received: true });
+            }
+
             await fetchMutation(api.audit.logEvent, {
+              serverToken: createConvexServerToken(),
               potId: recorded.potId,
               potSlug: recorded.potSlug,
               eventType: "virtual_account_deposit",
               endpoint: "POST /api/webhooks/novac (virtual-account)",
-              reference: data.transactionReference || reference,
+              reference: verifiedRef,
               status: "success",
               summary: recorded.alreadyProcessed
-                ? `Duplicate virtual account deposit skipped (idempotent) for ${reference}`
+                ? `Duplicate virtual account deposit skipped (idempotent) for ${verifiedRef}`
                 : `Credited NGN ${verifiedAmount.toLocaleString()} bank transfer${originatorName ? ` from ${originatorName}` : ""} to pot virtual account`,
               payloadPreview: JSON.stringify({
-                accountNumber: candidateAccountNumber,
+                accountNumber: verifiedAccountNumber,
                 originatorName,
                 amount: verifiedAmount,
                 collectedAmount: recorded.collectedAmount,
@@ -269,13 +318,31 @@ export async function POST(req: NextRequest) {
             });
 
             if (recorded.shouldFulfill) {
-              await executePotFulfillment(recorded.potSlug);
+              try {
+                await executePotFulfillment(recorded.potSlug);
+              } catch (fulfillErr) {
+                await fetchMutation(api.pots.recordFulfillment, {
+                  serverToken: createConvexServerToken(),
+                  potId: recorded.potId,
+                  fulfillment: {
+                    reference: `ERR-${verifiedRef.slice(-12)}`,
+                    status: "failed",
+                    providerMessage:
+                      fulfillErr instanceof Error
+                        ? fulfillErr.message
+                        : "Unexpected fulfillment error",
+                    completedAt: Date.now(),
+                    mode: "sandbox_simulated",
+                  },
+                });
+              }
             }
           }
         }
       }
     } catch (err) {
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         eventType: "error",
         endpoint: "POST /api/webhooks/novac",
         reference,

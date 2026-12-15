@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
+import { createConvexServerToken } from "@/lib/convex-server";
 import {
   NovacApiError,
   generateNovacReference,
@@ -9,7 +10,11 @@ import {
   novac,
 } from "@/lib/novac";
 import { splitFirstAndLastName } from "@/lib/format";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
 import { resolveAppOrigin } from "@/lib/payment-verification";
 
 export async function POST(
@@ -32,9 +37,9 @@ export async function POST(
     }
 
     const { slug } = await context.params;
-    const body = (await req.json()) as {
-      contributionId?: string;
-    };
+    const parsed = await parseJsonObject<{ contributionId?: string }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
 
     if (!body.contributionId) {
       return NextResponse.json(
@@ -43,15 +48,26 @@ export async function POST(
       );
     }
 
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found" }, { status: 404 });
     }
 
     const { pot, contributions } = record;
+    if (pot.archivedAt !== undefined) {
+      return NextResponse.json(
+        { error: "This pot is archived and cannot accept payments." },
+        { status: 400 },
+      );
+    }
     if (pot.status !== "collecting") {
       return NextResponse.json(
-        { error: `Pot is currently ${pot.status} and cannot accept payments.` },
+        {
+          error: `Pot is currently ${pot.status} and cannot accept payments.`,
+        },
         { status: 400 },
       );
     }
@@ -96,16 +112,47 @@ export async function POST(
       );
     }
 
-    const { configured } = isNovacConfigured();
+    const { configured, liveKeyRejected } = isNovacConfigured();
+    if (liveKeyRejected) {
+      return NextResponse.json(
+        {
+          error:
+            "Live Novac keys are blocked. Configure Novac Test API keys (nc_testpk_ / nc_testsk_).",
+        },
+        { status: 403 },
+      );
+    }
     if (!configured) {
       return NextResponse.json(
         {
           error:
-            "Novac Test Keys are not configured yet. Add NOVAC_PUBLIC_KEY and NOVAC_SECRET_KEY to .env.local to launch real Novac Checkout.",
+            "Novac Test Keys are not configured yet. Add NOVAC_PUBLIC_KEY (nc_testpk_...) and NOVAC_SECRET_KEY (nc_testsk_...) to .env.local to launch Novac Test Checkout.",
           needsKeys: true,
         },
         { status: 503 },
       );
+    }
+
+    // Reserve open slot atomically BEFORE launching external Novac Checkout
+    if (isOpenSlot) {
+      try {
+        await fetchMutation(api.pots.claimContributionSlot, {
+          serverToken: createConvexServerToken(),
+          contributionId: contribution._id,
+          userId: authResult.user.userId,
+          userName: authResult.user.fullName,
+          userEmail: authResult.user.email,
+        });
+      } catch (claimErr) {
+        const msg =
+          claimErr instanceof Error
+            ? claimErr.message
+            : "Could not reserve this share slot.";
+        return NextResponse.json(
+          { error: msg },
+          { status: msg.toLowerCase().includes("claimed") ? 409 : 400 },
+        );
+      }
     }
 
     const payerDisplayName = isOpenSlot
@@ -131,7 +178,10 @@ export async function POST(
         authenticatedEmail: authResult.user.email,
       },
       checkoutCustomerData: {
-        email: authResult.user.email || contribution.roommateEmail || "member@rumi.app",
+        email:
+          authResult.user.email ||
+          contribution.roommateEmail ||
+          "member@rumi.app",
         firstName,
         lastName,
         phoneNumber: contribution.roommatePhone || "+2348000000000",
@@ -151,22 +201,26 @@ export async function POST(
       );
     }
 
+    const finalRef = checkout.data.transactionReference || transactionReference;
+
     await fetchMutation(api.pots.markContributionInitiated, {
+      serverToken: createConvexServerToken(),
       contributionId: contribution._id,
-      transactionReference: checkout.data.transactionReference,
+      transactionReference: finalRef,
       claimerUserId: authResult.user.userId,
       claimerName: authResult.user.fullName,
       claimerEmail: authResult.user.email,
     });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       potSlug: pot.slug,
       eventType: "checkout_initiated",
       endpoint: "POST /api/v1/initiate",
-      reference: checkout.data.transactionReference,
+      reference: finalRef,
       status: "pending",
-      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} Novac checkout for ${payerDisplayName}`,
+      summary: `Initiated NGN ${contribution.expectedAmount.toLocaleString()} Novac Test checkout for ${payerDisplayName}`,
       payloadPreview: JSON.stringify({
         amount: checkout.data.amount,
         options: checkout.data.collectionPaymentOptions,
@@ -176,7 +230,7 @@ export async function POST(
     });
 
     return NextResponse.json({
-      transactionReference: checkout.data.transactionReference,
+      transactionReference: finalRef,
       paymentRedirectUrl: checkout.data.paymentRedirectUrl,
     });
   } catch (err) {

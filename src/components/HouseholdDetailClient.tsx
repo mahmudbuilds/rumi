@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, useUser } from "@clerk/nextjs";
@@ -15,6 +15,7 @@ import {
   CheckCircle,
   Copy,
   HouseLine,
+  Key,
   Lightning,
   LockKey,
   MapPin,
@@ -29,11 +30,18 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { copyTextSafely } from "@/lib/clipboard";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
-import { useConvexConfigured } from "./ConvexClientProvider";
+import {
+  useConvexConfigured,
+  useConvexViewerSession,
+} from "./ConvexClientProvider";
 import { PotQrModal } from "./PotQrModal";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+const subscribeNoop = () => () => {};
+const getClientOrigin = () => window.location.origin;
+const getServerOrigin = () => "";
 
 type StatusFilter = "all" | "collecting" | "fulfilled" | "refunded" | "archived";
 
@@ -58,15 +66,28 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const createdParam = searchParams.get("created") === "1";
+  const inviteParam = searchParams.get("invite")?.trim().toUpperCase() ?? "";
   const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
+  const { viewerToken, isSessionReady } = useConvexViewerSession();
 
-  const data = useQuery(api.households.getBySlug, { slug });
+  const data = useQuery(
+    api.households.getBySlug,
+    isSessionReady
+      ? { slug, ...(viewerToken ? { viewerToken } : {}) }
+      : "skip",
+  );
 
+  const origin = useSyncExternalStore(
+    subscribeNoop,
+    getClientOrigin,
+    getServerOrigin,
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
 
+  const [joinCodeInput, setJoinCodeInput] = useState(inviteParam);
   const [joining, setJoining] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [memberName, setMemberName] = useState("");
@@ -83,18 +104,20 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
     user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
 
   const copyText = async (label: string, text: string) => {
-    await navigator.clipboard.writeText(text);
-    setCopiedKey(label);
-    setTimeout(() => setCopiedKey(null), 1600);
+    const ok = await copyTextSafely(text);
+    if (ok) {
+      setCopiedKey(label);
+      setTimeout(() => setCopiedKey(null), 1600);
+    }
   };
 
   const archivedPotsCount = useMemo(() => {
-    if (!data) return 0;
+    if (!data || !data.isMember) return 0;
     return data.pots.filter((p) => p.archivedAt !== undefined).length;
   }, [data]);
 
   const filteredPots = useMemo(() => {
-    if (!data) return [];
+    if (!data || !data.isMember) return [];
     if (statusFilter === "archived") {
       return data.pots.filter((p) => p.archivedAt !== undefined);
     }
@@ -130,58 +153,166 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
     );
   }
 
-  const { household, members, pots, metrics } = data;
-  const isMember =
-    Boolean(isSignedIn) &&
-    members.some(
-      (m) =>
-        (Boolean(userId) && m.userId === userId) ||
-        (Boolean(signedInEmail) && m.email?.toLowerCase() === signedInEmail),
-    );
-  const isAdmin =
-    Boolean(isSignedIn) &&
-    (household.creatorUserId === userId ||
-      members.some(
-        (m) =>
-          m.role === "admin" &&
-          ((Boolean(userId) && m.userId === userId) ||
-            (Boolean(signedInEmail) &&
-              m.email?.toLowerCase() === signedInEmail)),
-      ));
+  // Non-member / signed-out invite gate: never exposes inviteCode, roster PII, metrics, or tokens
+  if (!data.isMember) {
+    const { preview } = data;
+    const redirectPath = inviteParam
+      ? `/households/${preview.slug}?invite=${encodeURIComponent(inviteParam)}`
+      : `/households/${preview.slug}`;
 
-  const inviteUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/households/${household.slug}?invite=${household.inviteCode}`
-      : `/households/${household.slug}?invite=${household.inviteCode}`;
+    const handleJoin = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setActionError(null);
+      setActionSuccess(null);
+      const codeToUse = (joinCodeInput || inviteParam).trim().toUpperCase();
+      if (codeToUse.length < 4) {
+        setActionError("Enter the household invite code from your flatmate.");
+        return;
+      }
+      setJoining(true);
+      try {
+        const res = await fetch("/api/households/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            slug: preview.slug,
+            inviteCode: codeToUse,
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          setActionError(json.error || "Could not join household.");
+        } else {
+          setActionSuccess(`Welcome to ${preview.name}!`);
+        }
+      } catch {
+        setActionError("Network error while joining household.");
+      } finally {
+        setJoining(false);
+      }
+    };
+
+    return (
+      <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-28 sm:pt-28">
+        <div className="mx-auto max-w-xl px-4 sm:px-6">
+          <Link
+            href="/households"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-black/10 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#191C1F] transition hover:border-black/30"
+          >
+            <ArrowLeft size={14} weight="bold" />
+            <span>All Households</span>
+          </Link>
+
+          <section className="rumi-surface mt-5 p-6 sm:p-8">
+            <div className="flex items-center gap-3">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[#191C1F] text-white">
+                <HouseLine size={24} weight="fill" />
+              </span>
+              <div className="min-w-0">
+                <h1 className="font-display truncate text-2xl font-bold tracking-[-0.03em] text-[#191C1F]">
+                  {preview.name}
+                </h1>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-[#656B72]">
+                  {preview.area && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin size={12} weight="bold" />
+                      {preview.area}
+                    </span>
+                  )}
+                  <span>
+                    {preview.memberCount}{" "}
+                    {preview.memberCount === 1 ? "roommate" : "roommates"}
+                  </span>
+                  <span>· Admin: {preview.creatorName}</span>
+                </div>
+              </div>
+            </div>
+
+            <p className="mt-4 text-sm leading-relaxed text-[#525860]">
+              Household details, member contacts, and prepaid meter tokens are
+              private to verified roommates.{" "}
+              {isSignedIn
+                ? "Enter the invite code shared by your flat admin to join."
+                : "Sign in or create a free rumi account to join with your invite code."}
+            </p>
+
+            {actionError && (
+              <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
+                <WarningCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            {actionSuccess && (
+              <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#E7F7EE] px-4 py-3 text-xs font-medium text-[#0B7A43]">
+                <CheckCircle size={16} weight="fill" className="mt-0.5 shrink-0" />
+                <span>{actionSuccess}</span>
+              </div>
+            )}
+
+            {!isSignedIn ? (
+              <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
+                <Link
+                  href={`/sign-up?redirect_url=${encodeURIComponent(redirectPath)}`}
+                  className="rumi-pill-dark w-full px-6 py-3 text-sm sm:w-auto"
+                >
+                  <LockKey size={15} weight="fill" />
+                  <span>Create account to join</span>
+                </Link>
+                <Link
+                  href={`/sign-in?redirect_url=${encodeURIComponent(redirectPath)}`}
+                  className="rumi-pill-outline w-full px-6 py-3 text-sm sm:w-auto"
+                >
+                  <span>Log in</span>
+                </Link>
+              </div>
+            ) : (
+              <form onSubmit={handleJoin} className="mt-6 space-y-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="household-invite-code"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-[#191C1F]"
+                  >
+                    <Key size={13} weight="bold" />
+                    <span>Household invite code</span>
+                  </label>
+                  <input
+                    id="household-invite-code"
+                    type="text"
+                    required
+                    maxLength={12}
+                    value={joinCodeInput}
+                    onChange={(e) =>
+                      setJoinCodeInput(e.target.value.toUpperCase())
+                    }
+                    placeholder="Enter invite code (e.g. RM4K9P2X)"
+                    className="rumi-input font-mono text-sm font-bold uppercase tracking-widest"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={joining || joinCodeInput.trim().length < 4}
+                  className="rumi-pill-dark w-full px-6 py-3 text-sm"
+                >
+                  <UserPlus size={16} weight="bold" />
+                  <span>{joining ? "Joining..." : `Join ${preview.name}`}</span>
+                </button>
+              </form>
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  const { household, members, pots, metrics, isAdmin } = data;
+
+  const invitePath = `/households/${household.slug}?invite=${household.inviteCode}`;
+  const inviteUrl = origin ? `${origin}${invitePath}` : invitePath;
 
   const whatsappText = encodeURIComponent(
     `Join our household "${household.name}" on rumi to split electricity, Wi-Fi, and house bills together! Invite code: ${household.inviteCode} — Link: ${inviteUrl}`,
   );
-
-  const redirectPath = `/households/${household.slug}?invite=${household.inviteCode}`;
-
-  const handleJoin = async () => {
-    setActionError(null);
-    setActionSuccess(null);
-    setJoining(true);
-    try {
-      const res = await fetch("/api/households/join", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug: household.slug }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setActionError(json.error || "Could not join household.");
-      } else {
-        setActionSuccess(`Welcome to ${household.name}!`);
-      }
-    } catch {
-      setActionError("Network error while joining household.");
-    } finally {
-      setJoining(false);
-    }
-  };
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -296,7 +427,7 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
             </button>
             <button
               type="button"
-              onClick={() => copyText("invite", inviteUrl)}
+              onClick={() => void copyText("invite", inviteUrl)}
               className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs"
             >
               {copiedKey === "invite" ? (
@@ -320,64 +451,7 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
           </div>
         </div>
 
-        {/* Invite Join Banner for Non-Members */}
-        {!isSignedIn ? (
-          <section className="mt-5 rounded-[22px] border border-[#0075EB]/20 bg-[#E8F3FF] p-5 sm:flex sm:items-center sm:justify-between sm:gap-4">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#191C1F] text-white">
-                <LockKey size={18} weight="fill" />
-              </span>
-              <div>
-                <h2 className="font-display text-sm font-bold text-[#191C1F]">
-                  You&apos;re invited to {household.name}
-                </h2>
-                <p className="mt-0.5 text-xs text-[#384654]">
-                  Sign in or create a free account to join this household and
-                  split bills with your flatmates.
-                </p>
-              </div>
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2 sm:mt-0 sm:shrink-0">
-              <Link
-                href={`/sign-up?redirect_url=${encodeURIComponent(redirectPath)}`}
-                className="rumi-pill-dark min-h-[40px] px-4 py-2 text-xs"
-              >
-                Create account
-              </Link>
-              <Link
-                href={`/sign-in?redirect_url=${encodeURIComponent(redirectPath)}`}
-                className="rumi-pill-outline min-h-[40px] px-4 py-2 text-xs"
-              >
-                Log in
-              </Link>
-            </div>
-          </section>
-        ) : !isMember ? (
-          <section className="mt-5 rounded-[22px] border border-[#0B7A43]/20 bg-[#E7F7EE] p-5 sm:flex sm:items-center sm:justify-between sm:gap-4">
-            <div className="flex items-start gap-3">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#0B7A43] text-white">
-                <UserPlus size={19} weight="bold" />
-              </span>
-              <div>
-                <h2 className="font-display text-sm font-bold text-[#0B7A43]">
-                  Join {household.name}
-                </h2>
-                <p className="mt-0.5 text-xs text-[#14532D]">
-                  Joining adds you to the flat roster so new shared bills
-                  automatically include your share.
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={joining}
-              onClick={handleJoin}
-              className="rumi-pill-dark mt-3 min-h-[40px] px-5 py-2 text-xs sm:mt-0"
-            >
-              {joining ? "Joining..." : "Join Household"}
-            </button>
-          </section>
-        ) : createdParam ? (
+        {createdParam && (
           <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
             <CheckCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
             <span>
@@ -386,7 +460,7 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
               the WhatsApp invite link with your roommates.
             </span>
           </div>
-        ) : null}
+        )}
 
         {actionError && (
           <div className="mt-4 flex items-start gap-2 rounded-2xl bg-[#FDECEC] px-4 py-3 text-xs font-medium text-[#B42318]">
@@ -413,7 +487,7 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => copyText("code", household.inviteCode)}
+                  onClick={() => void copyText("code", household.inviteCode)}
                   className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 font-mono text-[11px] font-semibold text-white/90 hover:bg-white/20"
                 >
                   <span>CODE: {household.inviteCode}</span>
@@ -444,15 +518,13 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
               </div>
             </div>
 
-            {isMember && (
-              <Link
-                href={`/create?household=${encodeURIComponent(household.slug)}`}
-                className="rumi-pill-light shrink-0 px-5 py-2.5 text-sm"
-              >
-                <Plus size={15} weight="bold" />
-                <span>New Household Bill</span>
-              </Link>
-            )}
+            <Link
+              href={`/create?household=${encodeURIComponent(household.slug)}`}
+              className="rumi-pill-light shrink-0 px-5 py-2.5 text-sm"
+            >
+              <Plus size={15} weight="bold" />
+              <span>New Household Bill</span>
+            </Link>
           </div>
 
           <div className="mt-6 grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3">
@@ -614,7 +686,7 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
                     <button
                       type="button"
                       disabled={removingId === m._id}
-                      onClick={() => handleRemoveMember(m._id, m.name)}
+                      onClick={() => void handleRemoveMember(m._id, m.name)}
                       className="inline-flex min-h-[34px] items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-[#656B72] hover:bg-[#FDECEC] hover:text-[#B42318]"
                     >
                       <Trash size={13} weight="bold" />
@@ -687,15 +759,13 @@ function HouseholdDetailContent({ slug }: { slug: string }) {
                 Launch an electricity, shared Wi-Fi, or house bill and your{" "}
                 {members.length} roommates will be pre-filled automatically.
               </p>
-              {isMember && (
-                <Link
-                  href={`/create?household=${encodeURIComponent(household.slug)}`}
-                  className="rumi-pill-dark mt-4 px-5 py-2.5 text-xs"
-                >
-                  <Plus size={14} weight="bold" />
-                  <span>Start Household Bill</span>
-                </Link>
-              )}
+              <Link
+                href={`/create?household=${encodeURIComponent(household.slug)}`}
+                className="rumi-pill-dark mt-4 px-5 py-2.5 text-xs"
+              >
+                <Plus size={14} weight="bold" />
+                <span>Start Household Bill</span>
+              </Link>
             </div>
           ) : (
             <div className="mt-5 space-y-3">

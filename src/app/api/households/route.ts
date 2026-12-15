@@ -1,8 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation } from "convex/nextjs";
 import { api } from "../../../../convex/_generated/api";
-import { generateHouseholdSlug, generateInviteCode } from "@/lib/format";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import { createConvexServerToken } from "@/lib/convex-server";
+import {
+  generateSecureHouseholdSlug,
+  generateSecureInviteCode,
+} from "@/lib/ids";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
 
 interface CreateHouseholdBody {
   name?: string;
@@ -30,9 +38,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = (await req.json()) as CreateHouseholdBody;
+    const parsed = await parseJsonObject<CreateHouseholdBody>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
+
     const name = body.name?.trim() ?? "";
-    const area = body.area?.trim() ?? "";
+    const area = body.area?.trim().slice(0, 80) ?? "";
 
     if (name.length < 2 || name.length > 60) {
       return NextResponse.json(
@@ -48,9 +59,9 @@ export async function POST(req: NextRequest) {
     }> = [];
 
     for (const member of body.initialMembers ?? []) {
-      const mName = member.name?.trim() ?? "";
+      const mName = (member.name?.trim() ?? "").slice(0, 60);
       const mEmail = member.email?.trim().toLowerCase() ?? "";
-      const mPhone = member.phone?.trim() ?? "";
+      const mPhone = (member.phone?.trim() ?? "").slice(0, 24);
       if (!mName) continue;
       if (mEmail && !EMAIL_REGEX.test(mEmail)) {
         return NextResponse.json(
@@ -72,27 +83,45 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const slug = generateHouseholdSlug(name);
-    const inviteCode = generateInviteCode();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const slug = generateSecureHouseholdSlug(name);
+      const inviteCode = generateSecureInviteCode();
+      try {
+        const created = await fetchMutation(api.households.createHousehold, {
+          serverToken: createConvexServerToken(),
+          slug,
+          name,
+          ...(area ? { area } : {}),
+          inviteCode,
+          creatorUserId: authResult.user.userId,
+          creatorName: authResult.user.fullName,
+          creatorEmail: authResult.user.email,
+          ...(sanitizedMembers.length > 0
+            ? { initialMembers: sanitizedMembers }
+            : {}),
+        });
 
-    const created = await fetchMutation(api.households.createHousehold, {
-      slug,
-      name,
-      ...(area ? { area } : {}),
-      inviteCode,
-      creatorUserId: authResult.user.userId,
-      creatorName: authResult.user.fullName,
-      creatorEmail: authResult.user.email,
-      ...(sanitizedMembers.length > 0
-        ? { initialMembers: sanitizedMembers }
-        : {}),
-    });
+        return NextResponse.json({
+          householdId: created.householdId,
+          slug: created.slug,
+          inviteCode: created.inviteCode,
+        });
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          (err.message.includes("SLUG_COLLISION") ||
+            err.message.includes("INVITE_COLLISION"))
+        ) {
+          continue;
+        }
+        throw err;
+      }
+    }
 
-    return NextResponse.json({
-      householdId: created.householdId,
-      slug: created.slug,
-      inviteCode: created.inviteCode,
-    });
+    return NextResponse.json(
+      { error: "Could not allocate a unique household invite code. Try again." },
+      { status: 500 },
+    );
   } catch (err) {
     return NextResponse.json(
       {

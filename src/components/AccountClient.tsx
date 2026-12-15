@@ -24,25 +24,25 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
-import { useConvexConfigured } from "./ConvexClientProvider";
+import {
+  useConvexConfigured,
+  useConvexViewerSession,
+} from "./ConvexClientProvider";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
 
-function MemberPotsList({
-  email,
-  userId,
-}: {
-  email: string;
-  userId: string;
-}) {
-  const pots = useQuery(api.pots.listRecent, {
-    limit: 50,
-    includeArchived: true,
-  });
+function MemberPotsList() {
+  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const allMine = useQuery(
+    api.pots.listForViewer,
+    isSessionReady && viewerToken
+      ? { viewerToken, includeArchived: true }
+      : "skip",
+  );
   const [showArchived, setShowArchived] = useState(false);
 
-  if (!pots) {
+  if (!allMine) {
     return (
       <div className="space-y-3">
         {[0, 1].map((i) => (
@@ -51,14 +51,6 @@ function MemberPotsList({
       </div>
     );
   }
-
-  const allMine = pots.filter(({ pot, participantUserIds }) => {
-    const isCreator =
-      (Boolean(userId) && pot.creatorUserId === userId) ||
-      (Boolean(email) && pot.creatorEmail.toLowerCase() === email.toLowerCase());
-    const isParticipant = Boolean(userId) && participantUserIds.includes(userId);
-    return isCreator || isParticipant;
-  });
 
   const activeMine = allMine.filter(({ pot }) => pot.archivedAt === undefined);
   const archivedMine = allMine.filter(({ pot }) => pot.archivedAt !== undefined);
@@ -160,7 +152,7 @@ function MemberPotsList({
 }
 
 export function AccountClient() {
-  const { isSignedIn, userId } = useAuth();
+  const { isSignedIn } = useAuth();
   const { user } = useUser();
   const { signOut } = useClerk();
   const convexConfigured = useConvexConfigured();
@@ -169,6 +161,8 @@ export function AccountClient() {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const modalOpenRef = useRef(false);
+  const capturedUrlRef = useRef<string | null>(null);
 
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
@@ -214,14 +208,16 @@ export function AccountClient() {
   }, []);
 
   const clearCapturedPreview = useCallback(() => {
-    setCapturedPreviewUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
+    if (capturedUrlRef.current) {
+      URL.revokeObjectURL(capturedUrlRef.current);
+      capturedUrlRef.current = null;
+    }
+    setCapturedPreviewUrl(null);
     setCapturedFile(null);
   }, []);
 
   const closePhotoModal = useCallback(() => {
+    modalOpenRef.current = false;
     stopCameraStream();
     clearCapturedPreview();
     setPhotoError(null);
@@ -229,9 +225,29 @@ export function AccountClient() {
   }, [stopCameraStream, clearCapturedPreview]);
 
   useEffect(() => {
+    modalOpenRef.current = photoModalOpen;
+    if (!photoModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !photoBusy) {
+        closePhotoModal();
+      }
+    };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      document.body.style.overflow = "";
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [photoModalOpen, photoBusy, closePhotoModal]);
+
+  useEffect(() => {
+    return () => {
+      modalOpenRef.current = false;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
+      }
+      if (capturedUrlRef.current) {
+        URL.revokeObjectURL(capturedUrlRef.current);
       }
     };
   }, []);
@@ -258,12 +274,18 @@ export function AccountClient() {
         },
         audio: false,
       });
+      // If modal closed or unmounted while waiting on camera permission, release immediately
+      if (!modalOpenRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       setFacingMode(nextFacing);
       setCameraActive(true);
     } catch {
-      // Fallback cleanly to the native device camera picker if live preview is unavailable
-      cameraInputRef.current?.click();
+      if (modalOpenRef.current) {
+        cameraInputRef.current?.click();
+      }
     }
   };
 
@@ -303,7 +325,11 @@ export function AccountClient() {
           type: "image/jpeg",
         });
         stopCameraStream();
+        if (capturedUrlRef.current) {
+          URL.revokeObjectURL(capturedUrlRef.current);
+        }
         const url = URL.createObjectURL(blob);
+        capturedUrlRef.current = url;
         setCapturedPreviewUrl(url);
         setCapturedFile(file);
       },
@@ -600,8 +626,8 @@ export function AccountClient() {
                 </Link>
               </div>
 
-              {convexConfigured && (email || userId) ? (
-                <MemberPotsList email={email} userId={userId ?? ""} />
+              {convexConfigured ? (
+                <MemberPotsList />
               ) : (
                 <div className="rounded-2xl bg-[#F5F6F8] p-6 text-center text-xs text-[#656B72]">
                   Connect Convex to sync your pots in real time.
@@ -616,6 +642,9 @@ export function AccountClient() {
       <AnimatePresence>
         {photoModalOpen && isSignedIn && (
           <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit profile photo"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}

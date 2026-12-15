@@ -24,131 +24,78 @@ import {
   WifiHigh,
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
+import { copyTextSafely } from "@/lib/clipboard";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
-import { useConvexConfigured } from "./ConvexClientProvider";
+import {
+  useConvexConfigured,
+  useConvexViewerSession,
+} from "./ConvexClientProvider";
+import { CategoryPill, StatusPill } from "./PotBadges";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
-function CategoryPill({
-  category,
-}: {
-  category: "electricity" | "data" | "payout";
-}) {
-  if (category === "electricity") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F3FF] px-3 py-1 text-[11px] font-semibold text-[#0075EB]">
-        <Lightning size={12} weight="fill" />
-        <span>Electricity</span>
-      </span>
-    );
-  }
-  if (category === "data") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF5DF] px-3 py-1 text-[11px] font-semibold text-[#9A5B00]">
-        <WifiHigh size={12} weight="bold" />
-        <span>Shared Data</span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F7EE] px-3 py-1 text-[11px] font-semibold text-[#0B7A43]">
-      <Bank size={12} weight="bold" />
-      <span>House Bills</span>
-    </span>
+function DashboardLiveData({ firstName }: { firstName: string }) {
+  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const queryArgs = isSessionReady && viewerToken ? { viewerToken } : "skip";
+
+  const myPots = useQuery(api.pots.listForViewer, queryArgs);
+  const recentAudit = useQuery(
+    api.audit.listForViewer,
+    isSessionReady && viewerToken ? { viewerToken, limit: 6 } : "skip",
   );
-}
-
-function StatusPill({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    collecting: "bg-[#F5F6F8] text-[#191C1F]",
-    fulfilling: "bg-[#E8F3FF] text-[#0075EB]",
-    fulfilled: "bg-[#E7F7EE] text-[#0B7A43]",
-    refunding: "bg-[#FDECEC] text-[#B42318]",
-    refunded: "bg-[#FDECEC] text-[#B42318]",
-    failed: "bg-[#FDECEC] text-[#B42318]",
-  };
-
-  return (
-    <span
-      className={`rounded-full px-3 py-1 text-[11px] font-semibold capitalize ${
-        styles[status] ?? "bg-[#F5F6F8] text-[#525860]"
-      }`}
-    >
-      {status}
-    </span>
-  );
-}
-
-function DashboardLiveData({
-  firstName,
-  email,
-  userId,
-}: {
-  firstName: string;
-  email: string;
-  userId: string;
-}) {
-  const pots = useQuery(api.pots.listRecent, { limit: 40 });
-  const recentAudit = useQuery(api.audit.listRecent, { limit: 6 });
-  const households = useQuery(api.households.listForUser, {
-    userId,
-    email: email || undefined,
-  });
-  const pendingShares = useQuery(api.pots.listPendingForUser, {
-    userId,
-    email: email || undefined,
-  });
+  const households = useQuery(api.households.listForViewer, queryArgs);
+  const pendingShares = useQuery(api.pots.listPendingForViewer, queryArgs);
   const [copiedSlug, setCopiedSlug] = useState<string | null>(null);
 
-  const { myPots, otherPots, metrics } = useMemo(() => {
-    if (!pots) {
+  const { activePots, settledPots, metrics } = useMemo(() => {
+    if (!myPots) {
       return {
-        myPots: [],
-        otherPots: [],
+        activePots: [],
+        settledPots: [],
         metrics: { myPooled: 0, activeCount: 0, fulfilledCount: 0, totalPots: 0 },
       };
     }
 
-    const isMine = ({
-      pot,
-      participantUserIds,
-    }: (typeof pots)[number]) =>
-      (Boolean(userId) && pot.creatorUserId === userId) ||
-      (Boolean(email) && pot.creatorEmail.toLowerCase() === email.toLowerCase()) ||
-      (Boolean(userId) && participantUserIds.includes(userId));
+    const active = myPots.filter(
+      ({ pot }) => pot.status === "collecting" || pot.status === "fulfilling",
+    );
+    const settled = myPots.filter(
+      ({ pot }) =>
+        pot.status === "fulfilled" ||
+        pot.status === "refunded" ||
+        pot.status === "failed",
+    );
 
-    const mine = pots.filter(isMine);
-    const others = pots.filter((item) => !isMine(item));
-
-    const sourceForMetrics = mine.length > 0 ? mine : pots;
-    const myPooled = sourceForMetrics.reduce(
+    const myPooled = myPots.reduce(
       (sum, { pot }) => sum + pot.collectedAmount,
       0,
     );
-    const activeCount = sourceForMetrics.filter(
+    const activeCount = myPots.filter(
       ({ pot }) => pot.status === "collecting",
     ).length;
-    const fulfilledCount = sourceForMetrics.filter(
+    const fulfilledCount = myPots.filter(
       ({ pot }) => pot.status === "fulfilled",
     ).length;
 
     return {
-      myPots: mine,
-      otherPots: others.slice(0, 6),
+      activePots: active,
+      settledPots: settled.slice(0, 6),
       metrics: {
         myPooled,
         activeCount,
         fulfilledCount,
-        totalPots: pots.length,
+        totalPots: myPots.length,
       },
     };
-  }, [pots, email, userId]);
+  }, [myPots]);
 
   const copyPotLink = async (slug: string) => {
     const url = `${window.location.origin}/pot/${slug}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedSlug(slug);
-    setTimeout(() => setCopiedSlug(null), 1600);
+    const ok = await copyTextSafely(url);
+    if (ok) {
+      setCopiedSlug(slug);
+      setTimeout(() => setCopiedSlug(null), 1600);
+    }
   };
 
   return (
@@ -171,32 +118,32 @@ function DashboardLiveData({
               <span className="truncate">Welcome back, {firstName}</span>
             </div>
             <div className="mt-4 text-xs font-medium text-white/60">
-              {myPots.length > 0 ? "Total pooled in your pots" : "Total pooled across all pots"}
+              Total pooled in your pots
             </div>
             <div className="font-display tabular-nums mt-1 break-words text-[34px] font-bold leading-tight tracking-[-0.04em] text-white sm:text-5xl">
-              {pots ? formatNgn(metrics.myPooled) : "—"}
+              {myPots ? formatNgn(metrics.myPooled) : "—"}
             </div>
 
             <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-white/70">
               <span>
                 <strong className="font-semibold text-white">
-                  {pots ? metrics.activeCount : "—"}
+                  {myPots ? metrics.activeCount : "—"}
                 </strong>{" "}
                 collecting
               </span>
               <span aria-hidden="true">·</span>
               <span>
                 <strong className="font-semibold text-emerald-400">
-                  {pots ? metrics.fulfilledCount : "—"}
+                  {myPots ? metrics.fulfilledCount : "—"}
                 </strong>{" "}
                 auto-settled
               </span>
               <span aria-hidden="true">·</span>
               <span>
                 <strong className="font-semibold text-white">
-                  {pots ? metrics.totalPots : "—"}
+                  {myPots ? metrics.totalPots : "—"}
                 </strong>{" "}
-                total pots
+                your pots
               </span>
             </div>
           </div>
@@ -450,15 +397,15 @@ function DashboardLiveData({
         )}
       </section>
 
-      {/* Pots You Organized */}
+      {/* Your Active Pots */}
       <section>
         <div className="mb-3 flex items-center justify-between gap-2">
           <div>
             <h2 className="font-display text-base font-bold text-[#191C1F] sm:text-lg">
-              Your pots
+              Your active pots
             </h2>
             <p className="text-xs text-[#656B72]">
-              Pots you created and manage for your flatmates.
+              Pots you organized or joined that are currently collecting or settling.
             </p>
           </div>
           <Link
@@ -469,7 +416,7 @@ function DashboardLiveData({
           </Link>
         </div>
 
-        {!pots ? (
+        {!myPots ? (
           <div className="grid gap-4 md:grid-cols-2">
             {[0, 1].map((i) => (
               <div
@@ -478,26 +425,28 @@ function DashboardLiveData({
               />
             ))}
           </div>
-        ) : myPots.length === 0 ? (
+        ) : activePots.length === 0 ? (
           <div className="rumi-surface px-6 py-10 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#F5F6F8] text-[#191C1F]">
               <Sparkle size={22} weight="fill" />
             </div>
             <h3 className="font-display mt-3.5 text-base font-bold text-[#191C1F]">
-              No personal pots yet
+              {myPots.length === 0
+                ? "No personal pots yet"
+                : "All your pots are settled"}
             </h3>
             <p className="mx-auto mt-1.5 max-w-sm text-xs text-[#525860]">
-              Launch your first electricity, shared MiFi, or rent pot and share
-              the link in your roommate group chat.
+              Launch a shared electricity, MiFi, or rent pot and drop the link in
+              your roommate group chat.
             </p>
             <Link href="/create" className="rumi-pill-dark mt-5 px-5 py-2.5 text-xs">
               <Plus size={14} weight="bold" />
-              <span>Start your first pot</span>
+              <span>Start a pot</span>
             </Link>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {myPots.map(({ pot, paidCount, totalContributors }) => {
+            {activePots.map(({ pot, paidCount, totalContributors }) => {
               const pct = Math.min(
                 100,
                 Math.round((pot.collectedAmount / pot.targetAmount) * 100),
@@ -543,13 +492,7 @@ function DashboardLiveData({
                         initial={false}
                         animate={{ scaleX: pct / 100 }}
                         transition={{ duration: 0.5, ease: EASE_OUT_EXPO }}
-                        className={`h-full w-full origin-left rounded-full ${
-                          pot.status === "fulfilled"
-                            ? "bg-[#0B7A43]"
-                            : pot.status === "refunded"
-                              ? "bg-[#B42318]"
-                              : "bg-[#191C1F]"
-                        }`}
+                        className="h-full w-full origin-left rounded-full bg-[#191C1F]"
                       />
                     </div>
 
@@ -563,7 +506,7 @@ function DashboardLiveData({
                       </Link>
                       <button
                         type="button"
-                        onClick={() => copyPotLink(pot.slug)}
+                        onClick={() => void copyPotLink(pot.slug)}
                         className="rumi-pill-outline min-h-[38px] px-3.5 py-2 text-xs"
                       >
                         {copiedSlug === pot.slug ? (
@@ -582,34 +525,34 @@ function DashboardLiveData({
         )}
       </section>
 
-      {/* Other Active Pots & Recent Activity */}
+      {/* Settled History & Personal Activity */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <section className="rumi-surface min-w-0 p-4 sm:p-6 lg:col-span-7">
           <div className="mb-4 flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-bold text-[#191C1F]">
-              Other active pots
+              Settled &amp; past pots
             </h2>
             <Link
               href="/pots"
               className="shrink-0 text-xs font-semibold text-[#0075EB] hover:underline"
             >
-              Explore all
+              Browse directory
             </Link>
           </div>
 
-          {!pots ? (
+          {!myPots ? (
             <div className="space-y-2.5">
               {[0, 1, 2].map((i) => (
                 <div key={i} className="h-16 animate-pulse rounded-2xl bg-[#F5F6F8]" />
               ))}
             </div>
-          ) : otherPots.length === 0 ? (
+          ) : settledPots.length === 0 ? (
             <div className="rounded-2xl bg-[#F5F6F8] p-5 text-center text-xs text-[#656B72]">
-              No other active pots right now.
+              Completed electricity tokens, data top-ups, and rent receipts from your pots will appear here.
             </div>
           ) : (
             <div className="space-y-2.5">
-              {otherPots.map(({ pot, paidCount, totalContributors }) => (
+              {settledPots.map(({ pot, paidCount, totalContributors }) => (
                 <Link
                   key={pot._id}
                   href={`/pot/${pot.slug}`}
@@ -620,7 +563,8 @@ function DashboardLiveData({
                       {pot.title}
                     </div>
                     <div className="mt-0.5 truncate text-xs text-[#656B72]">
-                      {paidCount}/{totalContributors} paid
+                      {paidCount}/{totalContributors} paid ·{" "}
+                      <span className="capitalize">{pot.status}</span>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
@@ -643,10 +587,10 @@ function DashboardLiveData({
         <section className="rumi-surface min-w-0 p-4 sm:p-6 lg:col-span-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <h2 className="font-display text-base font-bold text-[#191C1F]">
-              Recent activity
+              Your recent activity
             </h2>
             <span className="rounded-full bg-[#F5F6F8] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#525860]">
-              Live
+              Private
             </span>
           </div>
 
@@ -658,8 +602,8 @@ function DashboardLiveData({
             </div>
           ) : recentAudit.length === 0 ? (
             <div className="rounded-2xl bg-[#F5F6F8] p-5 text-center text-xs text-[#656B72]">
-              Verified payments, meter checks, and auto-issued tokens will
-              appear here in real time.
+              Verified payments, meter checks, and auto-issued tokens from your
+              pots will appear here in real time.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -680,7 +624,9 @@ function DashboardLiveData({
                     )}
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="break-words leading-snug text-[#191C1F] [overflow-wrap:anywhere]">{entry.summary}</p>
+                    <p className="break-words leading-snug text-[#191C1F] [overflow-wrap:anywhere]">
+                      {entry.summary}
+                    </p>
                     <div className="mt-0.5 text-[11px] text-[#656B72]">
                       {formatRelativeTime(entry.createdAt)}
                     </div>
@@ -696,7 +642,7 @@ function DashboardLiveData({
 }
 
 export function DashboardClient() {
-  const { isSignedIn, userId } = useAuth();
+  const { isSignedIn } = useAuth();
   const { user } = useUser();
   const convexConfigured = useConvexConfigured();
 
@@ -705,7 +651,6 @@ export function DashboardClient() {
     user?.username ||
     user?.primaryEmailAddress?.emailAddress?.split("@")[0] ||
     "there";
-  const email = user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
 
   return (
     <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-24 sm:pt-28">
@@ -739,11 +684,7 @@ export function DashboardClient() {
             </div>
           </div>
         ) : convexConfigured ? (
-          <DashboardLiveData
-            firstName={firstName}
-            email={email}
-            userId={userId ?? ""}
-          />
+          <DashboardLiveData firstName={firstName} />
         ) : (
           <div className="space-y-6">
             <section className="rounded-[26px] bg-[#191C1F] p-6 text-white shadow-xl sm:rounded-[30px] sm:p-8">
@@ -755,8 +696,12 @@ export function DashboardClient() {
                 Your rumi dashboard
               </h1>
               <p className="mt-2 max-w-md text-sm text-white/65">
-                Connect Convex (<code className="font-mono text-xs text-white">NEXT_PUBLIC_CONVEX_URL</code>)
-                to sync your live pots, roommate contributions, and prepaid tokens.
+                Connect Convex (
+                <code className="font-mono text-xs text-white">
+                  NEXT_PUBLIC_CONVEX_URL
+                </code>
+                ) to sync your live pots, roommate contributions, and prepaid
+                tokens.
               </p>
               <div className="mt-6 flex flex-wrap gap-2.5">
                 <Link href="/create" className="rumi-pill-light px-5 py-2.5 text-sm">

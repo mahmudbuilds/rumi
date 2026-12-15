@@ -1,5 +1,5 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 export interface AuthenticatedUser {
   userId: string;
@@ -59,7 +59,38 @@ export function isServerConvexConfigured(): boolean {
 }
 
 /**
+ * Parses a JSON request body cleanly, returning a 400 response instead of 500
+ * when the client sends malformed JSON or a non-object payload.
+ */
+export async function parseJsonObject<T extends object>(
+  req: NextRequest,
+): Promise<{ ok: true; body: T } | { ok: false; response: NextResponse }> {
+  try {
+    const parsed: unknown = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: "Request body must be a valid JSON object." },
+          { status: 400 },
+        ),
+      };
+    }
+    return { ok: true, body: parsed as T };
+  } catch {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "Invalid JSON request body." },
+        { status: 400 },
+      ),
+    };
+  }
+}
+
+/**
  * Ensures redirect_url values stay strictly on-origin relative paths.
+ * Blocks protocol-relative (`//`), backslash-prefixed (`/\`), and scheme URLs.
  */
 export function sanitizeRedirectPath(
   raw: string | null | undefined,
@@ -67,7 +98,12 @@ export function sanitizeRedirectPath(
 ): string {
   if (!raw) return fallback;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) {
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    /[\r\n]/.test(trimmed)
+  ) {
     return fallback;
   }
   return trimmed;

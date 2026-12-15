@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import { createConvexServerToken } from "@/lib/convex-server";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -24,7 +29,10 @@ export async function POST(
     }
 
     const { slug } = await context.params;
-    const record = await fetchQuery(api.households.getBySlug, { slug });
+    const record = await fetchQuery(api.households.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json(
         { error: "Household not found." },
@@ -32,13 +40,15 @@ export async function POST(
       );
     }
 
-    const body = (await req.json()) as {
+    const parsed = await parseJsonObject<{
       action?: "add" | "remove";
       name?: string;
       email?: string;
       phone?: string;
       memberId?: string;
-    };
+    }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
 
     if (body.action === "remove") {
       if (!body.memberId) {
@@ -49,6 +59,7 @@ export async function POST(
       }
 
       await fetchMutation(api.households.removeMember, {
+        serverToken: createConvexServerToken(),
         householdId: record.household._id,
         memberId: body.memberId as Id<"householdMembers">,
         actorUserId: authResult.user.userId,
@@ -58,9 +69,9 @@ export async function POST(
       return NextResponse.json({ removed: true });
     }
 
-    const name = body.name?.trim() ?? "";
+    const name = (body.name?.trim() ?? "").slice(0, 60);
     const email = body.email?.trim().toLowerCase() ?? "";
-    const phone = body.phone?.trim() ?? "";
+    const phone = (body.phone?.trim() ?? "").slice(0, 24);
 
     if (!name) {
       return NextResponse.json(
@@ -77,6 +88,7 @@ export async function POST(
     }
 
     const memberId = await fetchMutation(api.households.addMember, {
+      serverToken: createConvexServerToken(),
       householdId: record.household._id,
       actorUserId: authResult.user.userId,
       actorEmail: authResult.user.email,

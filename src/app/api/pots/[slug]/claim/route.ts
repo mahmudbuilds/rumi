@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
 import type { Id } from "../../../../../../convex/_generated/dataModel";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import { createConvexServerToken } from "@/lib/convex-server";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
 
 export async function POST(
   req: NextRequest,
@@ -24,10 +29,12 @@ export async function POST(
     }
 
     const { slug } = await context.params;
-    const body = (await req.json()) as {
+    const parsed = await parseJsonObject<{
       contributionId?: string;
       action?: "claim" | "release";
-    };
+    }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
 
     if (!body.contributionId) {
       return NextResponse.json(
@@ -36,7 +43,10 @@ export async function POST(
       );
     }
 
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found." }, { status: 404 });
     }
@@ -55,6 +65,7 @@ export async function POST(
 
     if (body.action === "release") {
       await fetchMutation(api.pots.releaseContributionSlot, {
+        serverToken: createConvexServerToken(),
         contributionId: contribution._id,
         userId: authResult.user.userId,
         userEmail: authResult.user.email,
@@ -64,6 +75,7 @@ export async function POST(
     }
 
     await fetchMutation(api.pots.claimContributionSlot, {
+      serverToken: createConvexServerToken(),
       contributionId: contribution._id,
       userId: authResult.user.userId,
       userName: authResult.user.fullName,

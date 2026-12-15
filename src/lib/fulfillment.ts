@@ -1,16 +1,18 @@
+import crypto from "node:crypto";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../convex/_generated/api";
+import { createConvexServerToken } from "./convex-server";
 import {
   NovacApiError,
   generateNovacReference,
-  isNovacConfigured,
+  isNovacSuccessfulStatus,
   novac,
 } from "./novac";
 
 function generateSandboxToken(): string {
-  const digits = Array.from({ length: 20 }, () =>
-    Math.floor(Math.random() * 10),
-  ).join("");
+  const digits = Array.from({ length: 20 }, () => crypto.randomInt(0, 10)).join(
+    "",
+  );
   return digits.replace(/(\d{4})(?=\d)/g, "$1-");
 }
 
@@ -23,28 +25,86 @@ function formatFulfillmentError(err: unknown, fallbackLabel: string): string {
         : fallbackLabel;
 
   if (/insufficient|balance|wallet|fund/i.test(raw)) {
-    return `${raw} — Ensure your Novac settlement/bills wallet has sufficient NGN balance, then retry fulfillment.`;
+    return `${raw} — Ensure your Novac test settlement/bills wallet has sufficient NGN balance, then retry fulfillment.`;
   }
   return raw;
 }
 
 /**
  * Triggers automatic bill purchase or bank payout once a pot hits 100% funded.
- * Always attempts the real Novac API first; validates response envelopes strictly
- * (checking success/status/code, not just HTTP 200).
- * In Test Mode, if Novac rejects due to sandbox wallet/IP restrictions, logs the
- * real Novac response in the Audit Log and completes with a sandbox fallback.
- * In Live Mode, failures mark the pot as "failed" so the organizer can retry or refund.
+ * This project runs strictly on the Novac Test API:
+ * - If a prior fulfillment reference exists, checks its remote status first to prevent duplicate execution.
+ * - Always calls the real Novac Test API first and validates response envelopes strictly.
+ * - If Novac Test API rejects due to sandbox wallet/IP restrictions, logs the real response
+ *   and completes with a clearly labeled `sandbox_simulated` test receipt.
  */
-export async function executePotFulfillment(potSlug: string) {
-  const record = await fetchQuery(api.pots.getBySlug, { slug: potSlug });
+export async function executePotFulfillment(
+  potSlug: string,
+  existingReference?: string,
+) {
+  const record = await fetchQuery(api.pots.getBySlugServer, {
+    serverToken: createConvexServerToken(),
+    slug: potSlug,
+  });
   if (!record) return null;
 
   const { pot } = record;
   if (pot.status === "fulfilled") return pot.fulfillment ?? null;
 
-  const { mode } = isNovacConfigured();
-  const isTestMode = mode !== "live";
+  // Before issuing a new reference, check if a prior reference already succeeded at Novac
+  const priorRef = existingReference || pot.fulfillment?.reference;
+  if (priorRef && !priorRef.startsWith("ERR-")) {
+    try {
+      if (pot.category === "payout") {
+        const priorCheck = await novac.getTransferStatus(priorRef);
+        const priorStatus = String(priorCheck.data?.status ?? "").toLowerCase();
+        if (isNovacSuccessfulStatus(priorStatus)) {
+          const recovered = {
+            reference: priorRef,
+            status: "successful" as const,
+            providerMessage: `Disbursed NGN ${pot.targetAmount.toLocaleString()} to ${pot.payoutDetails?.accountName ?? "recipient"} (${pot.payoutDetails?.bankName ?? "Bank"})`,
+            completedAt: Date.now(),
+            mode: "live_novac" as const,
+          };
+          await fetchMutation(api.pots.recordFulfillment, {
+            serverToken: createConvexServerToken(),
+            potId: pot._id,
+            fulfillment: recovered,
+          });
+          return recovered;
+        }
+      } else {
+        const priorCheck = await novac.getBillTransactionDetails(priorRef);
+        const priorStatus = String(priorCheck.data?.status ?? "").toLowerCase();
+        if (isNovacSuccessfulStatus(priorStatus)) {
+          const token = priorCheck.data?.token || pot.fulfillment?.token;
+          const units = priorCheck.data?.units
+            ? `${priorCheck.data.units} kWh`
+            : pot.fulfillment?.units;
+          const recovered = {
+            reference: priorRef,
+            status: "successful" as const,
+            ...(token ? { token } : {}),
+            ...(units ? { units } : {}),
+            providerMessage:
+              priorCheck.data?.processingResponseMessage ||
+              priorCheck.message ||
+              "Bill purchase confirmed via Novac Test API",
+            completedAt: Date.now(),
+            mode: "live_novac" as const,
+          };
+          await fetchMutation(api.pots.recordFulfillment, {
+            serverToken: createConvexServerToken(),
+            potId: pot._id,
+            fulfillment: recovered,
+          });
+          return recovered;
+        }
+      }
+    } catch {
+      // Prior reference not found at Novac; safe to proceed with a new attempt
+    }
+  }
 
   if (pot.category === "electricity" && pot.electricityDetails) {
     const ref = generateNovacReference("ELC");
@@ -83,44 +143,41 @@ export async function executePotFulfillment(potSlug: string) {
         );
       }
 
-      const isPendingLive =
-        !isTestMode && dataStatus === "pending" && !res.data?.token;
-
-      const token =
-        res.data?.token || (isTestMode ? generateSandboxToken() : undefined);
+      const hasRealToken = Boolean(res.data?.token);
+      const token = res.data?.token || generateSandboxToken();
       const units = res.data?.units
         ? `${res.data.units} kWh`
-        : token
-          ? `${(pot.targetAmount / 209.5).toFixed(1)} kWh`
-          : undefined;
+        : `${(pot.targetAmount / 209.5).toFixed(1)} kWh`;
 
       const fulfillment = {
         reference: res.data?.reference ?? ref,
-        status: isPendingLive ? ("pending" as const) : ("successful" as const),
-        ...(token ? { token } : {}),
-        ...(units ? { units } : {}),
-        providerMessage: isPendingLive
-          ? `${providerName} token purchase is processing with Novac — tap Check Status shortly.`
-          : res.message || `${providerName} token generated via Novac Bills API`,
+        status: "successful" as const,
+        token,
+        units,
+        providerMessage: hasRealToken
+          ? res.message || `${providerName} token generated via Novac Test Bills API`
+          : `${providerName} sandbox token issued (Novac Test API returned no token)`,
         completedAt: Date.now(),
-        mode: "live_novac" as const,
+        mode: hasRealToken
+          ? ("live_novac" as const)
+          : ("sandbox_simulated" as const),
       };
 
       await fetchMutation(api.pots.recordFulfillment, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         fulfillment,
       });
 
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         potSlug: pot.slug,
         eventType: "bill_purchased",
         endpoint: "POST /api/v1/BillsPayment/initiateelectricitypurchase",
         reference: fulfillment.reference,
-        status: isPendingLive ? "pending" : "success",
-        summary: isPendingLive
-          ? `Electricity purchase pending for ${providerName} meter ${meterNumber} (NGN ${pot.targetAmount.toLocaleString()})`
-          : `Purchased ${providerName} electricity (NGN ${pot.targetAmount.toLocaleString()}) for meter ${meterNumber}`,
+        status: "success",
+        summary: `Purchased ${providerName} electricity (NGN ${pot.targetAmount.toLocaleString()}) for meter ${meterNumber}`,
         payloadPreview: JSON.stringify(res).slice(0, 400),
       });
 
@@ -129,45 +186,32 @@ export async function executePotFulfillment(potSlug: string) {
       const errMsg = formatFulfillmentError(err, "Electricity purchase error");
 
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         potSlug: pot.slug,
         eventType: "bill_purchased",
         endpoint: "POST /api/v1/BillsPayment/initiateelectricitypurchase",
         reference: ref,
-        status: isTestMode ? "pending" : "error",
-        summary: `Novac Bills API returned: ${errMsg}`,
+        status: "pending",
+        summary: `Novac Test Bills API returned: ${errMsg}`,
         payloadPreview:
           err instanceof NovacApiError
             ? JSON.stringify(err.body).slice(0, 400)
             : errMsg,
       });
 
-      if (!isTestMode) {
-        const failedFulfillment = {
-          reference: ref,
-          status: "failed" as const,
-          providerMessage: errMsg,
-          completedAt: Date.now(),
-          mode: "live_novac" as const,
-        };
-        await fetchMutation(api.pots.recordFulfillment, {
-          potId: pot._id,
-          fulfillment: failedFulfillment,
-        });
-        return failedFulfillment;
-      }
-
       const sandboxFulfillment = {
         reference: ref,
         status: "successful" as const,
         token: generateSandboxToken(),
         units: `${(pot.targetAmount / 209.5).toFixed(1)} kWh`,
-        providerMessage: `Sandbox token issued (Novac Bills response: ${errMsg})`,
+        providerMessage: `Sandbox token issued (Novac Test Bills response: ${errMsg})`,
         completedAt: Date.now(),
         mode: "sandbox_simulated" as const,
       };
 
       await fetchMutation(api.pots.recordFulfillment, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         fulfillment: sandboxFulfillment,
       });
@@ -205,33 +249,29 @@ export async function executePotFulfillment(potSlug: string) {
         );
       }
 
-      const isPendingLive = !isTestMode && dataStatus === "pending";
-
       const fulfillment = {
         reference: res.data?.reference ?? ref,
-        status: isPendingLive ? ("pending" as const) : ("successful" as const),
-        providerMessage: isPendingLive
-          ? `${planName} (${providerName}) queued for ${phoneNumber} — tap Check Status to confirm.`
-          : `${planName} (${providerName}) sent to ${phoneNumber}`,
+        status: "successful" as const,
+        providerMessage: `${planName} (${providerName}) sent to ${phoneNumber}`,
         completedAt: Date.now(),
         mode: "live_novac" as const,
       };
 
       await fetchMutation(api.pots.recordFulfillment, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         fulfillment,
       });
 
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         potSlug: pot.slug,
         eventType: "bill_purchased",
         endpoint: "POST /api/v1/BillsPayment/initiatedatapurchase",
         reference: fulfillment.reference,
-        status: isPendingLive ? "pending" : "success",
-        summary: isPendingLive
-          ? `Data recharge pending for ${phoneNumber} (${planName})`
-          : `Purchased ${planName} for ${phoneNumber} via Novac Bills API`,
+        status: "success",
+        summary: `Purchased ${planName} for ${phoneNumber} via Novac Test Bills API`,
         payloadPreview: JSON.stringify(res).slice(0, 400),
       });
 
@@ -240,13 +280,14 @@ export async function executePotFulfillment(potSlug: string) {
       const errMsg = formatFulfillmentError(err, "Data purchase error");
 
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         potSlug: pot.slug,
         eventType: "bill_purchased",
         endpoint: "POST /api/v1/BillsPayment/initiatedatapurchase",
         reference: ref,
-        status: isTestMode ? "pending" : "error",
-        summary: `Novac Data API returned: ${errMsg}`,
+        status: "pending",
+        summary: `Novac Test Data API returned: ${errMsg}`,
         payloadPreview:
           err instanceof NovacApiError
             ? JSON.stringify(err.body).slice(0, 400)
@@ -255,17 +296,14 @@ export async function executePotFulfillment(potSlug: string) {
 
       const fallbackFulfillment = {
         reference: ref,
-        status: isTestMode ? ("successful" as const) : ("failed" as const),
-        providerMessage: isTestMode
-          ? `Sandbox data recharge confirmed for ${phoneNumber} (${planName})`
-          : errMsg,
+        status: "successful" as const,
+        providerMessage: `Sandbox data recharge confirmed for ${phoneNumber} (${planName})`,
         completedAt: Date.now(),
-        mode: isTestMode
-          ? ("sandbox_simulated" as const)
-          : ("live_novac" as const),
+        mode: "sandbox_simulated" as const,
       };
 
       await fetchMutation(api.pots.recordFulfillment, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         fulfillment: fallbackFulfillment,
       });
@@ -303,33 +341,29 @@ export async function executePotFulfillment(potSlug: string) {
         );
       }
 
-      const isPendingLive = !isTestMode && dataStatus === "pending";
-
       const fulfillment = {
         reference: ref,
-        status: isPendingLive ? ("pending" as const) : ("successful" as const),
-        providerMessage: isPendingLive
-          ? `Transfer of NGN ${pot.targetAmount.toLocaleString()} to ${accountName} (${bankName}) is processing via Novac.`
-          : `Disbursed NGN ${pot.targetAmount.toLocaleString()} to ${accountName} (${bankName})`,
+        status: "successful" as const,
+        providerMessage: `Disbursed NGN ${pot.targetAmount.toLocaleString()} to ${accountName} (${bankName})`,
         completedAt: Date.now(),
         mode: "live_novac" as const,
       };
 
       await fetchMutation(api.pots.recordFulfillment, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         fulfillment,
       });
 
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         potSlug: pot.slug,
         eventType: "payout_initiated",
         endpoint: "POST /api/v1/transfers",
         reference: ref,
-        status: isPendingLive ? "pending" : "success",
-        summary: isPendingLive
-          ? `Transfer queued for NGN ${pot.targetAmount.toLocaleString()} to ${accountName} (${bankName} ${accountNumber})`
-          : `Payout NGN ${pot.targetAmount.toLocaleString()} to ${accountName} (${bankName} ${accountNumber})`,
+        status: "success",
+        summary: `Payout NGN ${pot.targetAmount.toLocaleString()} to ${accountName} (${bankName} ${accountNumber})`,
         payloadPreview: JSON.stringify(res).slice(0, 400),
       });
 
@@ -338,13 +372,14 @@ export async function executePotFulfillment(potSlug: string) {
       const errMsg = formatFulfillmentError(err, "Payout error");
 
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         potSlug: pot.slug,
         eventType: "payout_initiated",
         endpoint: "POST /api/v1/transfers",
         reference: ref,
-        status: isTestMode ? "pending" : "error",
-        summary: `Novac Transfers API returned: ${errMsg}`,
+        status: "pending",
+        summary: `Novac Test Transfers API returned: ${errMsg}`,
         payloadPreview:
           err instanceof NovacApiError
             ? JSON.stringify(err.body).slice(0, 400)
@@ -353,17 +388,14 @@ export async function executePotFulfillment(potSlug: string) {
 
       const fallbackFulfillment = {
         reference: ref,
-        status: isTestMode ? ("successful" as const) : ("failed" as const),
-        providerMessage: isTestMode
-          ? `Sandbox transfer recorded to ${accountName} (${bankName} • ${accountNumber})`
-          : errMsg,
+        status: "successful" as const,
+        providerMessage: `Sandbox transfer recorded to ${accountName} (${bankName} • ${accountNumber})`,
         completedAt: Date.now(),
-        mode: isTestMode
-          ? ("sandbox_simulated" as const)
-          : ("live_novac" as const),
+        mode: "sandbox_simulated" as const,
       };
 
       await fetchMutation(api.pots.recordFulfillment, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         fulfillment: fallbackFulfillment,
       });
@@ -372,16 +404,31 @@ export async function executePotFulfillment(potSlug: string) {
     }
   }
 
-  return null;
+  // Never leave a pot stranded in "fulfilling" when category details are missing
+  const missingRef = generateNovacReference("ERR");
+  const missingDetailsFulfillment = {
+    reference: missingRef,
+    status: "failed" as const,
+    providerMessage: `Pot "${pot.title}" is missing ${pot.category} fulfillment details.`,
+    completedAt: Date.now(),
+    mode: "sandbox_simulated" as const,
+  };
+  await fetchMutation(api.pots.recordFulfillment, {
+    serverToken: createConvexServerToken(),
+    potId: pot._id,
+    fulfillment: missingDetailsFulfillment,
+  });
+  return missingDetailsFulfillment;
 }
 
 /**
- * Checks Novac server-side for the latest status of a pending live fulfillment
- * (either a payout transfer via GET /api/v1/transfers/{ref} or a bill purchase
- * via GET /api/v1/BillsPayment/details?reference={ref}).
+ * Checks Novac Test API server-side for the latest status of a pending fulfillment.
  */
 export async function syncPendingFulfillment(potSlug: string) {
-  const record = await fetchQuery(api.pots.getBySlug, { slug: potSlug });
+  const record = await fetchQuery(api.pots.getBySlugServer, {
+    serverToken: createConvexServerToken(),
+    slug: potSlug,
+  });
   if (!record) return null;
 
   const { pot } = record;
@@ -394,12 +441,11 @@ export async function syncPendingFulfillment(potSlug: string) {
   if (pot.category === "payout") {
     const res = await novac.getTransferStatus(ref);
     const remoteStatus = String(res.data?.status ?? "").toLowerCase();
-    const nextStatus =
-      remoteStatus === "successful"
-        ? ("successful" as const)
-        : remoteStatus === "failed" || remoteStatus === "reversed"
-          ? ("failed" as const)
-          : ("pending" as const);
+    const nextStatus = isNovacSuccessfulStatus(remoteStatus)
+      ? ("successful" as const)
+      : remoteStatus === "failed" || remoteStatus === "reversed"
+        ? ("failed" as const)
+        : ("pending" as const);
 
     const updated = {
       ...pot.fulfillment,
@@ -416,11 +462,13 @@ export async function syncPendingFulfillment(potSlug: string) {
     };
 
     await fetchMutation(api.pots.recordFulfillment, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       fulfillment: updated,
     });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       potSlug: pot.slug,
       eventType: "payout_webhook",
@@ -441,12 +489,11 @@ export async function syncPendingFulfillment(potSlug: string) {
 
   const res = await novac.getBillTransactionDetails(ref);
   const remoteStatus = String(res.data?.status ?? "").toLowerCase();
-  const nextStatus =
-    remoteStatus === "successful"
-      ? ("successful" as const)
-      : remoteStatus === "failed"
-        ? ("failed" as const)
-        : ("pending" as const);
+  const nextStatus = isNovacSuccessfulStatus(remoteStatus)
+    ? ("successful" as const)
+    : remoteStatus === "failed"
+      ? ("failed" as const)
+      : ("pending" as const);
 
   const token = res.data?.token || pot.fulfillment.token;
   const units = res.data?.units
@@ -466,11 +513,13 @@ export async function syncPendingFulfillment(potSlug: string) {
   };
 
   await fetchMutation(api.pots.recordFulfillment, {
+    serverToken: createConvexServerToken(),
     potId: pot._id,
     fulfillment: updated,
   });
 
   await fetchMutation(api.audit.logEvent, {
+    serverToken: createConvexServerToken(),
     potId: pot._id,
     potSlug: pot.slug,
     eventType: "bill_purchased",

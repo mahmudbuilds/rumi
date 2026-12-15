@@ -1,14 +1,19 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { ArrowClockwise, ArrowLeft, WarningCircle } from "@phosphor-icons/react";
 
 export default function GlobalError({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    console.error("[rumi] Unhandled application error:", error);
+  }, [error]);
   return (
     <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#F5F6F8] px-5 pb-28 text-center">
       <div className="rumi-surface w-full max-w-md p-7 sm:p-9">

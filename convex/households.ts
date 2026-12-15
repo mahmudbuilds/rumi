@@ -1,9 +1,12 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { potCategoryValidator, potStatusValidator } from "./schema";
 import {
-  potCategoryValidator,
-  potStatusValidator,
-} from "./schema";
+  isIdentityMatch,
+  normalizeEmail,
+  requireServerAuth,
+  resolveVerifiedViewer,
+} from "./lib/auth";
 
 const householdDocValidator = v.object({
   _id: v.id("households"),
@@ -16,6 +19,15 @@ const householdDocValidator = v.object({
   creatorName: v.string(),
   creatorEmail: v.string(),
   createdAt: v.number(),
+});
+
+const householdPreviewValidator = v.object({
+  _id: v.id("households"),
+  slug: v.string(),
+  name: v.string(),
+  area: v.optional(v.string()),
+  creatorName: v.string(),
+  memberCount: v.number(),
 });
 
 const memberDocValidator = v.object({
@@ -46,10 +58,9 @@ const householdPotSummaryValidator = v.object({
   archivedAt: v.optional(v.number()),
 });
 
-export const listForUser = query({
+export const listForViewer = query({
   args: {
-    userId: v.string(),
-    email: v.optional(v.string()),
+    viewerToken: v.optional(v.string()),
   },
   returns: v.array(
     v.object({
@@ -65,14 +76,15 @@ export const listForUser = query({
     }),
   ),
   handler: async (ctx, args) => {
-    const byUserId = args.userId
-      ? await ctx.db
-          .query("householdMembers")
-          .withIndex("by_userId", (q) => q.eq("userId", args.userId))
-          .take(50)
-      : [];
+    const viewer = await resolveVerifiedViewer(ctx, args.viewerToken);
+    if (!viewer) return [];
 
-    const normalizedEmail = args.email?.trim().toLowerCase() ?? "";
+    const byUserId = await ctx.db
+      .query("householdMembers")
+      .withIndex("by_userId", (q) => q.eq("userId", viewer.userId))
+      .take(50);
+
+    const normalizedEmail = normalizeEmail(viewer.email);
     const byEmail = normalizedEmail
       ? await ctx.db
           .query("householdMembers")
@@ -109,7 +121,7 @@ export const listForUser = query({
       const pots = await ctx.db
         .query("pots")
         .withIndex("by_householdId", (q) => q.eq("householdId", household._id))
-        .take(100);
+        .take(200);
 
       const activePotCount = pots.filter(
         (p) =>
@@ -145,13 +157,26 @@ export const listForUser = query({
   },
 });
 
+/**
+ * Returns full household dashboard details ONLY to verified members.
+ * Signed-out visitors and non-members receive only a minimal invite preview
+ * with zero exposure of invite codes, member PII, financial totals, or tokens.
+ */
 export const getBySlug = query({
   args: {
     slug: v.string(),
+    viewerToken: v.optional(v.string()),
   },
   returns: v.union(
     v.null(),
     v.object({
+      isMember: v.literal(false),
+      isAdmin: v.literal(false),
+      preview: householdPreviewValidator,
+    }),
+    v.object({
+      isMember: v.literal(true),
+      isAdmin: v.boolean(),
       household: householdDocValidator,
       members: v.array(memberDocValidator),
       pots: v.array(householdPotSummaryValidator),
@@ -176,10 +201,44 @@ export const getBySlug = query({
       .withIndex("by_householdId", (q) => q.eq("householdId", household._id))
       .take(50);
 
+    const viewer = await resolveVerifiedViewer(ctx, args.viewerToken);
+    const isCreator = isIdentityMatch(viewer, {
+      userId: household.creatorUserId,
+      email: household.creatorEmail,
+    });
+    const isMember =
+      isCreator ||
+      members.some((m) =>
+        isIdentityMatch(viewer, { userId: m.userId, email: m.email }),
+      );
+
+    if (!isMember) {
+      return {
+        isMember: false as const,
+        isAdmin: false as const,
+        preview: {
+          _id: household._id,
+          slug: household.slug,
+          name: household.name,
+          ...(household.area ? { area: household.area } : {}),
+          creatorName: household.creatorName,
+          memberCount: members.length,
+        },
+      };
+    }
+
+    const isAdmin =
+      isCreator ||
+      members.some(
+        (m) =>
+          m.role === "admin" &&
+          isIdentityMatch(viewer, { userId: m.userId, email: m.email }),
+      );
+
     const rawPots = await ctx.db
       .query("pots")
       .withIndex("by_householdId", (q) => q.eq("householdId", household._id))
-      .take(100);
+      .take(200);
 
     rawPots.sort((a, b) => b.createdAt - a.createdAt);
 
@@ -225,6 +284,8 @@ export const getBySlug = query({
     ).length;
 
     return {
+      isMember: true as const,
+      isAdmin,
       household,
       members,
       pots,
@@ -239,23 +300,39 @@ export const getBySlug = query({
   },
 });
 
-export const getByInviteCode = query({
+/** Server-only lookup used by Next.js API routes. */
+export const getBySlugServer = query({
   args: {
-    inviteCode: v.string(),
+    serverToken: v.string(),
+    slug: v.string(),
   },
-  returns: v.union(v.null(), householdDocValidator),
+  returns: v.union(
+    v.null(),
+    v.object({
+      household: householdDocValidator,
+      members: v.array(memberDocValidator),
+    }),
+  ),
   handler: async (ctx, args) => {
-    const code = args.inviteCode.trim().toUpperCase();
-    if (!code) return null;
-    return await ctx.db
+    await requireServerAuth(args.serverToken);
+    const household = await ctx.db
       .query("households")
-      .withIndex("by_inviteCode", (q) => q.eq("inviteCode", code))
+      .withIndex("by_slug", (q) => q.eq("slug", args.slug))
       .first();
+    if (!household) return null;
+
+    const members = await ctx.db
+      .query("householdMembers")
+      .withIndex("by_householdId", (q) => q.eq("householdId", household._id))
+      .take(100);
+
+    return { household, members };
   },
 });
 
 export const createHousehold = mutation({
   args: {
+    serverToken: v.string(),
     slug: v.string(),
     name: v.string(),
     area: v.optional(v.string()),
@@ -279,14 +356,37 @@ export const createHousehold = mutation({
     inviteCode: v.string(),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
+    const normalizedSlug = args.slug.trim();
+    const normalizedInviteCode = args.inviteCode.trim().toUpperCase();
+
+    const existingSlug = await ctx.db
+      .query("households")
+      .withIndex("by_slug", (q) => q.eq("slug", normalizedSlug))
+      .first();
+    if (existingSlug) {
+      throw new Error("SLUG_COLLISION");
+    }
+
+    const existingInvite = await ctx.db
+      .query("households")
+      .withIndex("by_inviteCode", (q) =>
+        q.eq("inviteCode", normalizedInviteCode),
+      )
+      .first();
+    if (existingInvite) {
+      throw new Error("INVITE_COLLISION");
+    }
+
     const now = Date.now();
-    const normalizedCreatorEmail = args.creatorEmail.trim().toLowerCase();
+    const normalizedCreatorEmail = normalizeEmail(args.creatorEmail);
 
     const householdId = await ctx.db.insert("households", {
-      slug: args.slug,
+      slug: normalizedSlug,
       name: args.name.trim(),
       ...(args.area?.trim() ? { area: args.area.trim() } : {}),
-      inviteCode: args.inviteCode.trim().toUpperCase(),
+      inviteCode: normalizedInviteCode,
       creatorUserId: args.creatorUserId,
       creatorName: args.creatorName.trim(),
       creatorEmail: normalizedCreatorEmail,
@@ -307,7 +407,7 @@ export const createHousehold = mutation({
     );
     for (const member of args.initialMembers ?? []) {
       const cleanName = member.name.trim();
-      const cleanEmail = member.email?.trim().toLowerCase() || "";
+      const cleanEmail = normalizeEmail(member.email);
       if (!cleanName) continue;
       if (cleanEmail && seenEmails.has(cleanEmail)) continue;
       if (cleanEmail) seenEmails.add(cleanEmail);
@@ -324,15 +424,16 @@ export const createHousehold = mutation({
 
     return {
       householdId,
-      slug: args.slug,
-      inviteCode: args.inviteCode.trim().toUpperCase(),
+      slug: normalizedSlug,
+      inviteCode: normalizedInviteCode,
     };
   },
 });
 
 export const joinHousehold = mutation({
   args: {
-    inviteCode: v.optional(v.string()),
+    serverToken: v.string(),
+    inviteCode: v.string(),
     slug: v.optional(v.string()),
     userId: v.string(),
     name: v.string(),
@@ -345,25 +446,27 @@ export const joinHousehold = mutation({
     alreadyMember: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    let household = null;
-    if (args.inviteCode?.trim()) {
-      const normalized = args.inviteCode.trim().toUpperCase();
-      household = await ctx.db
-        .query("households")
-        .withIndex("by_inviteCode", (q) => q.eq("inviteCode", normalized))
-        .first();
-    } else if (args.slug?.trim()) {
-      household = await ctx.db
-        .query("households")
-        .withIndex("by_slug", (q) => q.eq("slug", args.slug!.trim()))
-        .first();
+    await requireServerAuth(args.serverToken);
+
+    const normalizedCode = args.inviteCode.trim().toUpperCase();
+    if (!normalizedCode) {
+      throw new Error("A valid household invite code is required to join.");
     }
+
+    const household = await ctx.db
+      .query("households")
+      .withIndex("by_inviteCode", (q) => q.eq("inviteCode", normalizedCode))
+      .first();
 
     if (!household) {
       throw new Error("Household not found. Check the invite code or link.");
     }
 
-    const normalizedEmail = args.email.trim().toLowerCase();
+    if (args.slug?.trim() && household.slug !== args.slug.trim()) {
+      throw new Error("Invite code does not match this household.");
+    }
+
+    const normalizedEmail = normalizeEmail(args.email);
     const members = await ctx.db
       .query("householdMembers")
       .withIndex("by_householdId", (q) => q.eq("householdId", household._id))
@@ -380,7 +483,7 @@ export const joinHousehold = mutation({
     }
 
     const existingByEmail = normalizedEmail
-      ? members.find((m) => m.email?.toLowerCase() === normalizedEmail)
+      ? members.find((m) => normalizeEmail(m.email) === normalizedEmail)
       : undefined;
 
     if (existingByEmail) {
@@ -395,6 +498,10 @@ export const joinHousehold = mutation({
         name: household.name,
         alreadyMember: false,
       };
+    }
+
+    if (members.length >= 25) {
+      throw new Error("This household has reached its maximum of 25 members.");
     }
 
     await ctx.db.insert("householdMembers", {
@@ -417,6 +524,7 @@ export const joinHousehold = mutation({
 
 export const addMember = mutation({
   args: {
+    serverToken: v.string(),
     householdId: v.id("households"),
     actorUserId: v.string(),
     actorEmail: v.string(),
@@ -426,6 +534,8 @@ export const addMember = mutation({
   },
   returns: v.id("householdMembers"),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const household = await ctx.db.get(args.householdId);
     if (!household) throw new Error("Household not found.");
 
@@ -434,15 +544,16 @@ export const addMember = mutation({
       .withIndex("by_householdId", (q) => q.eq("householdId", args.householdId))
       .take(100);
 
-    const normalizedActorEmail = args.actorEmail.trim().toLowerCase();
+    const actor = { userId: args.actorUserId, email: args.actorEmail };
     const isAdmin =
-      household.creatorUserId === args.actorUserId ||
+      isIdentityMatch(actor, {
+        userId: household.creatorUserId,
+        email: household.creatorEmail,
+      }) ||
       members.some(
         (m) =>
           m.role === "admin" &&
-          (m.userId === args.actorUserId ||
-            (Boolean(normalizedActorEmail) &&
-              m.email?.toLowerCase() === normalizedActorEmail)),
+          isIdentityMatch(actor, { userId: m.userId, email: m.email }),
       );
 
     if (!isAdmin) {
@@ -456,10 +567,10 @@ export const addMember = mutation({
     const cleanName = args.name.trim();
     if (!cleanName) throw new Error("Roommate name is required.");
 
-    const cleanEmail = args.email?.trim().toLowerCase() || "";
+    const cleanEmail = normalizeEmail(args.email);
     if (
       cleanEmail &&
-      members.some((m) => m.email?.toLowerCase() === cleanEmail)
+      members.some((m) => normalizeEmail(m.email) === cleanEmail)
     ) {
       throw new Error("A roommate with that email is already in this household.");
     }
@@ -477,6 +588,7 @@ export const addMember = mutation({
 
 export const removeMember = mutation({
   args: {
+    serverToken: v.string(),
     householdId: v.id("households"),
     memberId: v.id("householdMembers"),
     actorUserId: v.string(),
@@ -484,6 +596,8 @@ export const removeMember = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const household = await ctx.db.get(args.householdId);
     if (!household) throw new Error("Household not found.");
 
@@ -497,20 +611,21 @@ export const removeMember = mutation({
       .withIndex("by_householdId", (q) => q.eq("householdId", args.householdId))
       .take(100);
 
-    const normalizedActorEmail = args.actorEmail.trim().toLowerCase();
+    const actor = { userId: args.actorUserId, email: args.actorEmail };
     const isAdmin =
-      household.creatorUserId === args.actorUserId ||
+      isIdentityMatch(actor, {
+        userId: household.creatorUserId,
+        email: household.creatorEmail,
+      }) ||
       members.some(
         (m) =>
           m.role === "admin" &&
-          (m.userId === args.actorUserId ||
-            (Boolean(normalizedActorEmail) &&
-              m.email?.toLowerCase() === normalizedActorEmail)),
+          isIdentityMatch(actor, { userId: m.userId, email: m.email }),
       );
-    const isSelf =
-      target.userId === args.actorUserId ||
-      (Boolean(normalizedActorEmail) &&
-        target.email?.toLowerCase() === normalizedActorEmail);
+    const isSelf = isIdentityMatch(actor, {
+      userId: target.userId,
+      email: target.email,
+    });
 
     if (!isAdmin && !isSelf) {
       throw new Error("Only a household admin can remove another roommate.");
@@ -530,6 +645,7 @@ export const removeMember = mutation({
 
 export const deleteHousehold = mutation({
   args: {
+    serverToken: v.string(),
     householdId: v.id("households"),
     actorUserId: v.string(),
     actorEmail: v.string(),
@@ -540,23 +656,26 @@ export const deleteHousehold = mutation({
     unlinkedPotCount: v.number(),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const household = await ctx.db.get(args.householdId);
     if (!household) throw new Error("Household not found.");
 
     const members = await ctx.db
       .query("householdMembers")
       .withIndex("by_householdId", (q) => q.eq("householdId", args.householdId))
-      .take(100);
+      .collect();
 
-    const normalizedActorEmail = args.actorEmail.trim().toLowerCase();
+    const actor = { userId: args.actorUserId, email: args.actorEmail };
     const isAdmin =
-      household.creatorUserId === args.actorUserId ||
+      isIdentityMatch(actor, {
+        userId: household.creatorUserId,
+        email: household.creatorEmail,
+      }) ||
       members.some(
         (m) =>
           m.role === "admin" &&
-          (m.userId === args.actorUserId ||
-            (Boolean(normalizedActorEmail) &&
-              m.email?.toLowerCase() === normalizedActorEmail)),
+          isIdentityMatch(actor, { userId: m.userId, email: m.email }),
       );
 
     if (!isAdmin) {
@@ -566,7 +685,7 @@ export const deleteHousehold = mutation({
     const pots = await ctx.db
       .query("pots")
       .withIndex("by_householdId", (q) => q.eq("householdId", args.householdId))
-      .take(200);
+      .collect();
 
     const blockingPots: string[] = [];
     for (const pot of pots) {
@@ -611,6 +730,7 @@ export const deleteHousehold = mutation({
       await ctx.db.patch(pot._id, {
         householdId: undefined,
         householdSlug: undefined,
+        householdName: undefined,
       });
     }
 

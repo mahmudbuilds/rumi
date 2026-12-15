@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
+import { createConvexServerToken } from "@/lib/convex-server";
 import {
   NovacApiError,
   generateNovacReference,
@@ -29,7 +30,10 @@ export async function POST(
     }
 
     const { slug } = await context.params;
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found" }, { status: 404 });
     }
@@ -58,18 +62,40 @@ export async function POST(
         { status: 400 },
       );
     }
-    if (pot.status === "refunded" || pot.status === "refunding") {
+    if (pot.status === "fulfilling") {
       return NextResponse.json(
-        { error: "Refunds have already been initiated for this pot." },
+        {
+          error:
+            "Settlement is currently in progress. Wait for Novac to confirm or fail before refunding.",
+        },
+        { status: 409 },
+      );
+    }
+    if (pot.status === "refunded") {
+      return NextResponse.json(
+        { error: "This pot has already been refunded." },
         { status: 400 },
       );
     }
 
+    const { configured, liveKeyRejected } = isNovacConfigured();
+    if (liveKeyRejected) {
+      return NextResponse.json(
+        {
+          error:
+            "Live Novac keys are blocked. Configure Novac Test API keys (nc_testpk_ / nc_testsk_).",
+        },
+        { status: 403 },
+      );
+    }
+
+    // Atomically transitions collecting/failed -> refunding (or safely resumes refunding)
+    // and returns ONLY remaining "paid" contributions.
     const paidContribs = await fetchMutation(api.pots.markPotRefunding, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
     });
 
-    const { configured, mode } = isNovacConfigured();
     const refunded: Array<{
       roommateName: string;
       refundReference: string;
@@ -82,24 +108,33 @@ export async function POST(
       let refundRef = generateNovacReference("RFD");
       let refundMode = "sandbox_fallback";
 
-      if (configured && !contrib.transactionReference.startsWith("RUMI-DEMO-")) {
+      if (configured) {
         try {
           const res = await novac.fullRefund(
             contrib.transactionReference,
             `Pot cancelled: ${pot.title}`,
             `Rumi automated roommate refund for ${contrib.roommateName}`,
           );
+          if (!res.status) {
+            throw new NovacApiError(
+              res.message || "Novac refund API rejected the request",
+              400,
+              res,
+            );
+          }
+
           refundRef = res.data?.refundReference || refundRef;
-          refundMode = "live_novac";
+          refundMode = "novac_test";
 
           await fetchMutation(api.audit.logEvent, {
+            serverToken: createConvexServerToken(),
             potId: pot._id,
             potSlug: pot.slug,
             eventType: "refund_initiated",
             endpoint: "POST /api/v1/refund",
             reference: refundRef,
             status: "success",
-            summary: `Initiated Novac full refund of NGN ${contrib.paidAmount.toLocaleString()} for ${contrib.roommateName}`,
+            summary: `Initiated Novac Test full refund of NGN ${contrib.paidAmount.toLocaleString()} for ${contrib.roommateName}`,
             payloadPreview: JSON.stringify(res).slice(0, 350),
           });
         } catch (err) {
@@ -110,22 +145,21 @@ export async function POST(
                 ? err.message
                 : "Refund failed";
 
+          // Novac Test API may reject refunds on sandbox transactions — log exact response & record sandbox fallback
           await fetchMutation(api.audit.logEvent, {
+            serverToken: createConvexServerToken(),
             potId: pot._id,
             potSlug: pot.slug,
             eventType: "refund_initiated",
             endpoint: "POST /api/v1/refund",
             reference: contrib.transactionReference,
-            status: mode === "live" ? "error" : "pending",
-            summary: `Novac Refund API response for ${contrib.roommateName}: ${msg}`,
+            status: "pending",
+            summary: `Novac Test Refund API response for ${contrib.roommateName}: ${msg} (recorded sandbox refund)`,
           });
-
-          if (mode === "live") {
-            return NextResponse.json({ error: msg }, { status: 502 });
-          }
         }
       } else {
         await fetchMutation(api.audit.logEvent, {
+          serverToken: createConvexServerToken(),
           potId: pot._id,
           potSlug: pot.slug,
           eventType: "refund_initiated",
@@ -137,6 +171,7 @@ export async function POST(
       }
 
       await fetchMutation(api.pots.markContributionRefunded, {
+        serverToken: createConvexServerToken(),
         contributionId: contrib._id,
         refundReference: refundRef,
       });
@@ -148,11 +183,15 @@ export async function POST(
       });
     }
 
-    await fetchMutation(api.pots.finalizePotRefunded, { potId: pot._id });
+    const finalized = await fetchMutation(api.pots.finalizePotRefunded, {
+      serverToken: createConvexServerToken(),
+      potId: pot._id,
+    });
 
     return NextResponse.json({
-      status: "refunded",
+      status: finalized.finalized ? "refunded" : "refunding",
       refundedCount: refunded.length,
+      remainingPaidCount: finalized.remainingPaidCount,
       refunded,
     });
   } catch (err) {

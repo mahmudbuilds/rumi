@@ -1,10 +1,20 @@
 import { v } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import {
   contributionStatusValidator,
   potCategoryValidator,
   potStatusValidator,
 } from "./schema";
+import {
+  isIdentityMatch,
+  maskIdentifier,
+  normalizeEmail,
+  requireServerAuth,
+  resolveVerifiedViewer,
+} from "./lib/auth";
+
+const REMINDER_COOLDOWN_MS = 60 * 1000;
 
 const electricityDetailsValidator = v.object({
   serviceId: v.string(),
@@ -82,6 +92,31 @@ const potDocValidator = v.object({
   createdAt: v.number(),
 });
 
+const viewerPotDocValidator = v.object({
+  _id: v.id("pots"),
+  _creationTime: v.number(),
+  slug: v.string(),
+  title: v.string(),
+  hostelOrArea: v.optional(v.string()),
+  householdId: v.optional(v.id("households")),
+  householdSlug: v.optional(v.string()),
+  householdName: v.optional(v.string()),
+  category: potCategoryValidator,
+  creatorName: v.string(),
+  targetAmount: v.number(),
+  collectedAmount: v.number(),
+  currency: v.literal("NGN"),
+  status: potStatusValidator,
+  splitMode: v.union(v.literal("equal"), v.literal("custom")),
+  electricityDetails: v.optional(electricityDetailsValidator),
+  dataDetails: v.optional(dataDetailsValidator),
+  payoutDetails: v.optional(payoutDetailsValidator),
+  virtualAccount: v.optional(virtualAccountValidator),
+  fulfillment: v.optional(fulfillmentValidator),
+  archivedAt: v.optional(v.number()),
+  createdAt: v.number(),
+});
+
 const contributionDocValidator = v.object({
   _id: v.id("contributions"),
   _creationTime: v.number(),
@@ -104,66 +139,400 @@ const contributionDocValidator = v.object({
   reminderCount: v.optional(v.number()),
 });
 
-export const listRecent = query({
+const viewerContributionValidator = v.object({
+  _id: v.id("contributions"),
+  _creationTime: v.number(),
+  potId: v.id("pots"),
+  potSlug: v.string(),
+  roommateName: v.string(),
+  roommateEmail: v.optional(v.string()),
+  roommatePhone: v.optional(v.string()),
+  isOpenSlot: v.boolean(),
+  isCurrentUser: v.boolean(),
+  expectedAmount: v.number(),
+  paidAmount: v.number(),
+  status: contributionStatusValidator,
+  transactionReference: v.optional(v.string()),
+  novacChannel: v.optional(v.string()),
+  novacDomain: v.optional(v.string()),
+  refundReference: v.optional(v.string()),
+  paidAt: v.optional(v.number()),
+  lastRemindedAt: v.optional(v.number()),
+  reminderCount: v.optional(v.number()),
+});
+
+const potSummaryCardValidator = v.object({
+  pot: v.object({
+    _id: v.id("pots"),
+    slug: v.string(),
+    title: v.string(),
+    category: potCategoryValidator,
+    creatorName: v.string(),
+    householdName: v.optional(v.string()),
+    targetAmount: v.number(),
+    collectedAmount: v.number(),
+    currency: v.literal("NGN"),
+    status: potStatusValidator,
+    archivedAt: v.optional(v.number()),
+    createdAt: v.number(),
+  }),
+  paidCount: v.number(),
+  totalContributors: v.number(),
+  openSlotsCount: v.number(),
+  isViewerPot: v.boolean(),
+});
+
+function isContributionOpen(c: Doc<"contributions">): boolean {
+  return (
+    c.status !== "paid" &&
+    (c.isOpenSlot === true || (!c.claimedByUserId && !c.roommateEmail))
+  );
+}
+
+function buildSummaryCard(
+  pot: Doc<"pots">,
+  contribs: Doc<"contributions">[],
+  isViewerPot: boolean,
+) {
+  const paidCount = contribs.filter((c) => c.status === "paid").length;
+  const openSlotsCount = contribs.filter((c) => isContributionOpen(c)).length;
+
+  return {
+    pot: {
+      _id: pot._id,
+      slug: pot.slug,
+      title: pot.title,
+      category: pot.category,
+      creatorName: pot.creatorName,
+      ...(pot.householdName ? { householdName: pot.householdName } : {}),
+      targetAmount: pot.targetAmount,
+      collectedAmount: pot.collectedAmount,
+      currency: pot.currency,
+      status: pot.status,
+      ...(pot.archivedAt !== undefined ? { archivedAt: pot.archivedAt } : {}),
+      createdAt: pot.createdAt,
+    },
+    paidCount,
+    totalContributors: contribs.length,
+    openSlotsCount,
+    isViewerPot,
+  };
+}
+
+/**
+ * Redacted public pot directory query. Strips emails, meter/account/phone
+ * numbers, virtual accounts, tokens, and participant IDs.
+ */
+export const listPublic = query({
   args: {
+    viewerToken: v.optional(v.string()),
     limit: v.optional(v.number()),
     includeArchived: v.optional(v.boolean()),
   },
-  returns: v.array(
-    v.object({
-      pot: potDocValidator,
-      paidCount: v.number(),
-      totalContributors: v.number(),
-      openSlotsCount: v.number(),
-      participantUserIds: v.array(v.string()),
-    }),
-  ),
+  returns: v.array(potSummaryCardValidator),
   handler: async (ctx, args) => {
+    const viewer = await resolveVerifiedViewer(ctx, args.viewerToken);
     const cap = Math.min(Math.max(args.limit ?? 20, 1), 50);
     const includeArchived = args.includeArchived ?? false;
-    const rawPots = await ctx.db
+
+    const matchedPots: Doc<"pots">[] = [];
+    for await (const pot of ctx.db
       .query("pots")
       .withIndex("by_createdAt")
-      .order("desc")
-      .take(includeArchived ? cap : Math.min(cap * 2, 120));
-
-    const pots = (
-      includeArchived
-        ? rawPots
-        : rawPots.filter((pot) => pot.archivedAt === undefined)
-    ).slice(0, cap);
+      .order("desc")) {
+      if (!includeArchived && pot.archivedAt !== undefined) continue;
+      matchedPots.push(pot);
+      if (matchedPots.length >= cap) break;
+    }
 
     const results = [];
-    for (const pot of pots) {
+    for (const pot of matchedPots) {
       const contribs = await ctx.db
         .query("contributions")
         .withIndex("by_potId", (q) => q.eq("potId", pot._id))
         .take(50);
-      const paidCount = contribs.filter((c) => c.status === "paid").length;
-      const openSlotsCount = contribs.filter(
-        (c) => c.status !== "paid" && (c.isOpenSlot === true || (!c.claimedByUserId && !c.roommateEmail)),
-      ).length;
-      const participantUserIds = Array.from(
-        new Set(
-          contribs
-            .map((c) => c.claimedByUserId)
-            .filter((id): id is string => Boolean(id)),
-        ),
-      );
-      results.push({
-        pot,
-        paidCount,
-        totalContributors: contribs.length,
-        openSlotsCount,
-        participantUserIds,
-      });
+
+      const isViewerPot =
+        isIdentityMatch(viewer, {
+          userId: pot.creatorUserId,
+          email: pot.creatorEmail,
+        }) ||
+        contribs.some((c) =>
+          isIdentityMatch(viewer, {
+            userId: c.claimedByUserId,
+            email: c.roommateEmail,
+          }),
+        );
+
+      results.push(buildSummaryCard(pot, contribs, isViewerPot));
     }
+
     return results;
   },
 });
 
+/**
+ * Indexed viewer-scoped pot list for Dashboard, Account, and "My Pots".
+ * Uses dedicated creator & contribution indexes so a user's pots never vanish
+ * when the platform grows past 50 global pots.
+ */
+export const listForViewer = query({
+  args: {
+    viewerToken: v.optional(v.string()),
+    includeArchived: v.optional(v.boolean()),
+  },
+  returns: v.array(potSummaryCardValidator),
+  handler: async (ctx, args) => {
+    const viewer = await resolveVerifiedViewer(ctx, args.viewerToken);
+    if (!viewer) return [];
+
+    const includeArchived = args.includeArchived ?? false;
+    const viewerEmail = normalizeEmail(viewer.email);
+    const potMap = new Map<string, Doc<"pots">>();
+
+    const createdByUser = await ctx.db
+      .query("pots")
+      .withIndex("by_creatorUserId", (q) => q.eq("creatorUserId", viewer.userId))
+      .take(150);
+    for (const pot of createdByUser) {
+      potMap.set(String(pot._id), pot);
+    }
+
+    if (viewerEmail) {
+      const createdByEmail = await ctx.db
+        .query("pots")
+        .withIndex("by_creatorEmail", (q) => q.eq("creatorEmail", viewerEmail))
+        .take(150);
+      for (const pot of createdByEmail) {
+        potMap.set(String(pot._id), pot);
+      }
+    }
+
+    const joinedByUser = await ctx.db
+      .query("contributions")
+      .withIndex("by_claimedByUserId", (q) =>
+        q.eq("claimedByUserId", viewer.userId),
+      )
+      .take(150);
+
+    const joinedByEmail = viewerEmail
+      ? await ctx.db
+          .query("contributions")
+          .withIndex("by_roommateEmail", (q) =>
+            q.eq("roommateEmail", viewerEmail),
+          )
+          .take(150)
+      : [];
+
+    const extraPotIds = new Set<Id<"pots">>();
+    for (const c of [...joinedByUser, ...joinedByEmail]) {
+      if (!potMap.has(String(c.potId))) {
+        extraPotIds.add(c.potId);
+      }
+    }
+
+    for (const potId of extraPotIds) {
+      const pot = await ctx.db.get(potId);
+      if (pot) potMap.set(String(pot._id), pot);
+    }
+
+    const viewerPots = Array.from(potMap.values())
+      .filter((pot) => includeArchived || pot.archivedAt === undefined)
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    const results = [];
+    for (const pot of viewerPots) {
+      const contribs = await ctx.db
+        .query("contributions")
+        .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+        .take(50);
+      results.push(buildSummaryCard(pot, contribs, true));
+    }
+
+    return results;
+  },
+});
+
+/**
+ * Viewer-facing pot detail query with PII and sensitive field redaction:
+ * - Never exposes creatorEmail to clients.
+ * - Masks meterNumber/phoneNumber/accountNumber for signed-out visitors.
+ * - Exposes virtualAccount and fulfillment.token only to verified signed-in users.
+ * - Exposes roommateEmail/roommatePhone only to the organizer or the slot owner.
+ */
 export const getBySlug = query({
   args: {
+    slug: v.string(),
+    viewerToken: v.optional(v.string()),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      pot: viewerPotDocValidator,
+      contributions: v.array(viewerContributionValidator),
+      viewerRole: v.object({
+        isSignedIn: v.boolean(),
+        isOrganizer: v.boolean(),
+        isParticipant: v.boolean(),
+      }),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const pot = await ctx.db
+      .query("pots")
+      .withIndex("by_slug", (q) => q.eq("slug", args.slug))
+      .first();
+    if (!pot) return null;
+
+    const contributions = await ctx.db
+      .query("contributions")
+      .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+      .take(100);
+
+    const viewer = await resolveVerifiedViewer(ctx, args.viewerToken);
+    const isSignedIn = viewer !== null;
+    const isOrganizer = isIdentityMatch(viewer, {
+      userId: pot.creatorUserId,
+      email: pot.creatorEmail,
+    });
+    const isParticipant = contributions.some((c) =>
+      isIdentityMatch(viewer, {
+        userId: c.claimedByUserId,
+        email: c.roommateEmail,
+      }),
+    );
+
+    const sanitizedElectricity = pot.electricityDetails
+      ? {
+          ...pot.electricityDetails,
+          meterNumber: isSignedIn
+            ? pot.electricityDetails.meterNumber
+            : maskIdentifier(pot.electricityDetails.meterNumber),
+        }
+      : undefined;
+
+    const sanitizedData = pot.dataDetails
+      ? {
+          ...pot.dataDetails,
+          phoneNumber: isSignedIn
+            ? pot.dataDetails.phoneNumber
+            : maskIdentifier(pot.dataDetails.phoneNumber),
+        }
+      : undefined;
+
+    const sanitizedPayout = pot.payoutDetails
+      ? {
+          ...pot.payoutDetails,
+          accountNumber: isSignedIn
+            ? pot.payoutDetails.accountNumber
+            : maskIdentifier(pot.payoutDetails.accountNumber),
+        }
+      : undefined;
+
+    const sanitizedFulfillment = pot.fulfillment
+      ? {
+          reference: pot.fulfillment.reference,
+          status: pot.fulfillment.status,
+          ...(isSignedIn && pot.fulfillment.token
+            ? { token: pot.fulfillment.token }
+            : {}),
+          ...(pot.fulfillment.units ? { units: pot.fulfillment.units } : {}),
+          ...(pot.fulfillment.providerMessage
+            ? { providerMessage: pot.fulfillment.providerMessage }
+            : {}),
+          completedAt: pot.fulfillment.completedAt,
+          mode: pot.fulfillment.mode,
+        }
+      : undefined;
+
+    const viewerPot = {
+      _id: pot._id,
+      _creationTime: pot._creationTime,
+      slug: pot.slug,
+      title: pot.title,
+      ...(pot.hostelOrArea ? { hostelOrArea: pot.hostelOrArea } : {}),
+      ...(pot.householdId ? { householdId: pot.householdId } : {}),
+      ...(pot.householdSlug ? { householdSlug: pot.householdSlug } : {}),
+      ...(pot.householdName ? { householdName: pot.householdName } : {}),
+      category: pot.category,
+      creatorName: pot.creatorName,
+      targetAmount: pot.targetAmount,
+      collectedAmount: pot.collectedAmount,
+      currency: pot.currency,
+      status: pot.status,
+      splitMode: pot.splitMode,
+      ...(sanitizedElectricity
+        ? { electricityDetails: sanitizedElectricity }
+        : {}),
+      ...(sanitizedData ? { dataDetails: sanitizedData } : {}),
+      ...(sanitizedPayout ? { payoutDetails: sanitizedPayout } : {}),
+      ...(isSignedIn && pot.virtualAccount
+        ? { virtualAccount: pot.virtualAccount }
+        : {}),
+      ...(sanitizedFulfillment ? { fulfillment: sanitizedFulfillment } : {}),
+      ...(pot.archivedAt !== undefined ? { archivedAt: pot.archivedAt } : {}),
+      createdAt: pot.createdAt,
+    };
+
+    const viewerContributions = contributions.map((c) => {
+      const open = isContributionOpen(c);
+      const isCurrentUser =
+        !open &&
+        isIdentityMatch(viewer, {
+          userId: c.claimedByUserId,
+          email: c.roommateEmail,
+        });
+      const canViewContact = isOrganizer || isCurrentUser;
+
+      return {
+        _id: c._id,
+        _creationTime: c._creationTime,
+        potId: c.potId,
+        potSlug: c.potSlug,
+        roommateName: c.roommateName,
+        ...(canViewContact && c.roommateEmail
+          ? { roommateEmail: c.roommateEmail }
+          : {}),
+        ...(canViewContact && c.roommatePhone
+          ? { roommatePhone: c.roommatePhone }
+          : {}),
+        isOpenSlot: open,
+        isCurrentUser,
+        expectedAmount: c.expectedAmount,
+        paidAmount: c.paidAmount,
+        status: c.status,
+        ...(c.transactionReference
+          ? { transactionReference: c.transactionReference }
+          : {}),
+        ...(c.novacChannel ? { novacChannel: c.novacChannel } : {}),
+        ...(c.novacDomain ? { novacDomain: c.novacDomain } : {}),
+        ...(c.refundReference ? { refundReference: c.refundReference } : {}),
+        ...(c.paidAt !== undefined ? { paidAt: c.paidAt } : {}),
+        ...(c.lastRemindedAt !== undefined
+          ? { lastRemindedAt: c.lastRemindedAt }
+          : {}),
+        ...(c.reminderCount !== undefined
+          ? { reminderCount: c.reminderCount }
+          : {}),
+      };
+    });
+
+    return {
+      pot: viewerPot,
+      contributions: viewerContributions,
+      viewerRole: {
+        isSignedIn,
+        isOrganizer,
+        isParticipant,
+      },
+    };
+  },
+});
+
+/** Server-only unredacted lookup for Next.js API routes & fulfillment. */
+export const getBySlugServer = query({
+  args: {
+    serverToken: v.string(),
     slug: v.string(),
   },
   returns: v.union(
@@ -174,6 +543,7 @@ export const getBySlug = query({
     }),
   ),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
     const pot = await ctx.db
       .query("pots")
       .withIndex("by_slug", (q) => q.eq("slug", args.slug))
@@ -189,8 +559,14 @@ export const getBySlug = query({
   },
 });
 
+/**
+ * Server-only lookup by Novac transactionReference.
+ * Checks `paymentAttempts` first (so re-clicking Pay never drops earlier
+ * checkout tabs/webhooks), then falls back to `contributions`.
+ */
 export const getContributionByReference = query({
   args: {
+    serverToken: v.string(),
     transactionReference: v.string(),
   },
   returns: v.union(
@@ -201,12 +577,29 @@ export const getContributionByReference = query({
     }),
   ),
   handler: async (ctx, args) => {
-    const contribution = await ctx.db
-      .query("contributions")
+    await requireServerAuth(args.serverToken);
+
+    const attempt = await ctx.db
+      .query("paymentAttempts")
       .withIndex("by_transactionReference", (q) =>
         q.eq("transactionReference", args.transactionReference),
       )
       .first();
+
+    let contribution: Doc<"contributions"> | null = null;
+    if (attempt) {
+      contribution = await ctx.db.get(attempt.contributionId);
+    }
+
+    if (!contribution) {
+      contribution = await ctx.db
+        .query("contributions")
+        .withIndex("by_transactionReference", (q) =>
+          q.eq("transactionReference", args.transactionReference),
+        )
+        .first();
+    }
+
     if (!contribution) return null;
 
     const pot = await ctx.db.get(contribution.potId);
@@ -218,11 +611,14 @@ export const getContributionByReference = query({
 
 export const getByVirtualAccount = query({
   args: {
+    serverToken: v.string(),
     accountNumber: v.optional(v.string()),
     reference: v.optional(v.string()),
   },
   returns: v.union(v.null(), potDocValidator),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const accountNumber = args.accountNumber?.trim();
     if (accountNumber) {
       const byAccount = await ctx.db
@@ -251,10 +647,13 @@ export const getByVirtualAccount = query({
 
 export const getByFulfillmentReference = query({
   args: {
+    serverToken: v.string(),
     reference: v.string(),
   },
   returns: v.union(v.null(), potDocValidator),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const reference = args.reference.trim();
     if (!reference) return null;
     return await ctx.db
@@ -268,6 +667,7 @@ export const getByFulfillmentReference = query({
 
 export const createPot = mutation({
   args: {
+    serverToken: v.string(),
     slug: v.string(),
     title: v.string(),
     hostelOrArea: v.optional(v.string()),
@@ -299,15 +699,72 @@ export const createPot = mutation({
     slug: v.string(),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
+    const normalizedSlug = args.slug.trim();
+    const existingSlug = await ctx.db
+      .query("pots")
+      .withIndex("by_slug", (q) => q.eq("slug", normalizedSlug))
+      .first();
+    if (existingSlug) {
+      throw new Error("SLUG_COLLISION");
+    }
+
     if (args.targetAmount < 100) {
       throw new Error("Target amount must be at least NGN 100.");
     }
-    if (args.roommates.length < 1) {
-      throw new Error("At least one roommate contributor is required.");
+    if (args.roommates.length < 1 || args.roommates.length > 25) {
+      throw new Error("Between 1 and 25 roommate contributors are required.");
     }
 
+    const shareTotal = args.roommates.reduce(
+      (sum, mate) => sum + mate.expectedAmount,
+      0,
+    );
+    if (shareTotal !== args.targetAmount) {
+      throw new Error("Roommate shares must equal the target amount.");
+    }
+
+    const allowedClaimedUserIds = new Set<string>();
+    if (args.creatorUserId) allowedClaimedUserIds.add(args.creatorUserId);
+
+    if (args.householdId) {
+      const household = await ctx.db.get(args.householdId);
+      if (!household) {
+        throw new Error("Linked household not found.");
+      }
+      const members = await ctx.db
+        .query("householdMembers")
+        .withIndex("by_householdId", (q) =>
+          q.eq("householdId", args.householdId!),
+        )
+        .take(100);
+      const actor = {
+        userId: args.creatorUserId,
+        email: args.creatorEmail,
+      };
+      const isMember =
+        isIdentityMatch(actor, {
+          userId: household.creatorUserId,
+          email: household.creatorEmail,
+        }) ||
+        members.some((m) =>
+          isIdentityMatch(actor, { userId: m.userId, email: m.email }),
+        );
+      if (!isMember) {
+        throw new Error(
+          "You must be a member of this household to link a pot to it.",
+        );
+      }
+      for (const m of members) {
+        if (m.userId) allowedClaimedUserIds.add(m.userId);
+      }
+    }
+
+    const normalizedCreatorEmail = normalizeEmail(args.creatorEmail);
+
     const potId = await ctx.db.insert("pots", {
-      slug: args.slug,
+      slug: normalizedSlug,
       title: args.title,
       ...(args.hostelOrArea ? { hostelOrArea: args.hostelOrArea } : {}),
       ...(args.householdId ? { householdId: args.householdId } : {}),
@@ -316,7 +773,7 @@ export const createPot = mutation({
       category: args.category,
       ...(args.creatorUserId ? { creatorUserId: args.creatorUserId } : {}),
       creatorName: args.creatorName,
-      creatorEmail: args.creatorEmail,
+      creatorEmail: normalizedCreatorEmail,
       targetAmount: args.targetAmount,
       collectedAmount: 0,
       currency: "NGN",
@@ -329,18 +786,23 @@ export const createPot = mutation({
     });
 
     for (const mate of args.roommates) {
+      const safeClaimedByUserId =
+        mate.claimedByUserId && allowedClaimedUserIds.has(mate.claimedByUserId)
+          ? mate.claimedByUserId
+          : undefined;
+      const cleanEmail = normalizeEmail(mate.email);
       const isOpenSlot =
         mate.isOpenSlot !== undefined
           ? mate.isOpenSlot
-          : !mate.claimedByUserId && !mate.email;
+          : !safeClaimedByUserId && !cleanEmail;
 
       await ctx.db.insert("contributions", {
         potId,
-        potSlug: args.slug,
+        potSlug: normalizedSlug,
         roommateName: mate.name,
-        ...(mate.email ? { roommateEmail: mate.email } : {}),
+        ...(cleanEmail ? { roommateEmail: cleanEmail } : {}),
         ...(mate.phone ? { roommatePhone: mate.phone } : {}),
-        ...(mate.claimedByUserId ? { claimedByUserId: mate.claimedByUserId } : {}),
+        ...(safeClaimedByUserId ? { claimedByUserId: safeClaimedByUserId } : {}),
         isOpenSlot,
         expectedAmount: mate.expectedAmount,
         paidAmount: 0,
@@ -348,28 +810,41 @@ export const createPot = mutation({
       });
     }
 
-    return { potId, slug: args.slug };
+    return { potId, slug: normalizedSlug };
   },
 });
 
 export const attachVirtualAccount = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
     virtualAccount: virtualAccountValidator,
   },
-  returns: v.null(),
+  returns: virtualAccountValidator,
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const pot = await ctx.db.get(args.potId);
     if (!pot) throw new Error("Pot not found");
+    if (pot.virtualAccount) {
+      return pot.virtualAccount;
+    }
+    if (pot.status !== "collecting" || pot.archivedAt !== undefined) {
+      throw new Error(
+        "Virtual accounts can only be attached to active collecting pots.",
+      );
+    }
+
     await ctx.db.patch(args.potId, {
       virtualAccount: args.virtualAccount,
     });
-    return null;
+    return args.virtualAccount;
   },
 });
 
 export const claimContributionSlot = mutation({
   args: {
+    serverToken: v.string(),
     contributionId: v.id("contributions"),
     userId: v.string(),
     userName: v.string(),
@@ -377,29 +852,35 @@ export const claimContributionSlot = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const contribution = await ctx.db.get(args.contributionId);
     if (!contribution) throw new Error("Contribution not found");
 
     const pot = await ctx.db.get(contribution.potId);
     if (!pot) throw new Error("Pot not found");
-    if (pot.status !== "collecting") {
-      throw new Error(`Pot is currently ${pot.status} and cannot be modified.`);
+    if (pot.status !== "collecting" || pot.archivedAt !== undefined) {
+      throw new Error(
+        pot.archivedAt !== undefined
+          ? "This pot is archived and cannot be modified."
+          : `Pot is currently ${pot.status} and cannot be modified.`,
+      );
     }
     if (contribution.status === "paid") {
       throw new Error("This share has already been paid.");
     }
 
-    const normalizedEmail = args.userEmail.trim().toLowerCase();
-    const isAlreadyOwnedByUser =
-      contribution.claimedByUserId === args.userId ||
-      (Boolean(normalizedEmail) &&
-        contribution.roommateEmail?.toLowerCase() === normalizedEmail);
-    const isOpen =
-      contribution.isOpenSlot === true ||
-      (!contribution.claimedByUserId && !contribution.roommateEmail);
+    const normalizedEmail = normalizeEmail(args.userEmail);
+    const isAlreadyOwnedByUser = isIdentityMatch(
+      { userId: args.userId, email: normalizedEmail },
+      { userId: contribution.claimedByUserId, email: contribution.roommateEmail },
+    );
+    const isOpen = isContributionOpen(contribution);
 
     if (!isOpen && !isAlreadyOwnedByUser) {
-      throw new Error("This share slot has already been claimed by another roommate.");
+      throw new Error(
+        "This share slot has already been claimed by another roommate.",
+      );
     }
 
     await ctx.db.patch(args.contributionId, {
@@ -414,6 +895,7 @@ export const claimContributionSlot = mutation({
 
 export const releaseContributionSlot = mutation({
   args: {
+    serverToken: v.string(),
     contributionId: v.id("contributions"),
     userId: v.string(),
     userEmail: v.string(),
@@ -421,27 +903,29 @@ export const releaseContributionSlot = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const contribution = await ctx.db.get(args.contributionId);
     if (!contribution) throw new Error("Contribution not found");
 
     const pot = await ctx.db.get(contribution.potId);
     if (!pot) throw new Error("Pot not found");
-    if (pot.status !== "collecting") {
+    if (pot.status !== "collecting" || pot.archivedAt !== undefined) {
       throw new Error("Only active collecting pots can release share slots.");
     }
     if (contribution.status === "paid") {
       throw new Error("Cannot release a share that has already been paid.");
     }
 
-    const normalizedEmail = args.userEmail.trim().toLowerCase();
-    const isOrganizer =
-      (pot.creatorUserId && pot.creatorUserId === args.userId) ||
-      (Boolean(normalizedEmail) &&
-        pot.creatorEmail.toLowerCase() === normalizedEmail);
-    const isOwner =
-      contribution.claimedByUserId === args.userId ||
-      (Boolean(normalizedEmail) &&
-        contribution.roommateEmail?.toLowerCase() === normalizedEmail);
+    const actor = { userId: args.userId, email: args.userEmail };
+    const isOrganizer = isIdentityMatch(actor, {
+      userId: pot.creatorUserId,
+      email: pot.creatorEmail,
+    });
+    const isOwner = isIdentityMatch(actor, {
+      userId: contribution.claimedByUserId,
+      email: contribution.roommateEmail,
+    });
 
     if (!isOwner && !isOrganizer) {
       throw new Error("You can only release a share slot you claimed.");
@@ -461,6 +945,7 @@ export const releaseContributionSlot = mutation({
 
 export const markContributionInitiated = mutation({
   args: {
+    serverToken: v.string(),
     contributionId: v.id("contributions"),
     transactionReference: v.string(),
     claimerUserId: v.optional(v.string()),
@@ -469,27 +954,37 @@ export const markContributionInitiated = mutation({
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const contribution = await ctx.db.get(args.contributionId);
     if (!contribution) throw new Error("Contribution not found");
-    if (contribution.status === "paid") return null;
+    if (contribution.status === "paid") {
+      throw new Error("This share has already been paid.");
+    }
 
     const pot = await ctx.db.get(contribution.potId);
     if (!pot) throw new Error("Pot not found");
+    if (pot.status !== "collecting" || pot.archivedAt !== undefined) {
+      throw new Error(
+        pot.archivedAt !== undefined
+          ? "Archived pots cannot accept payments."
+          : `Pot is currently ${pot.status} and cannot accept payments.`,
+      );
+    }
 
-    const normalizedEmail = args.claimerEmail?.trim().toLowerCase() ?? "";
-    const isOpen =
-      contribution.isOpenSlot === true ||
-      (!contribution.claimedByUserId && !contribution.roommateEmail);
+    const normalizedEmail = normalizeEmail(args.claimerEmail);
+    const isOpen = isContributionOpen(contribution);
 
     if (args.claimerUserId) {
-      const isOrganizer =
-        (pot.creatorUserId && pot.creatorUserId === args.claimerUserId) ||
-        (Boolean(normalizedEmail) &&
-          pot.creatorEmail.toLowerCase() === normalizedEmail);
-      const isOwner =
-        contribution.claimedByUserId === args.claimerUserId ||
-        (Boolean(normalizedEmail) &&
-          contribution.roommateEmail?.toLowerCase() === normalizedEmail);
+      const actor = { userId: args.claimerUserId, email: normalizedEmail };
+      const isOrganizer = isIdentityMatch(actor, {
+        userId: pot.creatorUserId,
+        email: pot.creatorEmail,
+      });
+      const isOwner = isIdentityMatch(actor, {
+        userId: contribution.claimedByUserId,
+        email: contribution.roommateEmail,
+      });
 
       if (!isOpen && !isOwner && !isOrganizer) {
         throw new Error(
@@ -522,7 +1017,7 @@ export const markContributionInitiated = mutation({
     } else if (!contribution.claimedByUserId && args.claimerUserId) {
       const emailMatches =
         Boolean(normalizedEmail) &&
-        contribution.roommateEmail?.toLowerCase() === normalizedEmail;
+        normalizeEmail(contribution.roommateEmail) === normalizedEmail;
       if (emailMatches) {
         patchData.claimedByUserId = args.claimerUserId;
         patchData.isOpenSlot = false;
@@ -530,6 +1025,27 @@ export const markContributionInitiated = mutation({
     }
 
     await ctx.db.patch(args.contributionId, patchData);
+
+    // Record attempt so re-clicking Pay never drops earlier checkout references
+    const existingAttempt = await ctx.db
+      .query("paymentAttempts")
+      .withIndex("by_transactionReference", (q) =>
+        q.eq("transactionReference", args.transactionReference),
+      )
+      .first();
+
+    if (!existingAttempt) {
+      await ctx.db.insert("paymentAttempts", {
+        potId: pot._id,
+        potSlug: pot.slug,
+        contributionId: contribution._id,
+        transactionReference: args.transactionReference,
+        amount: contribution.expectedAmount,
+        status: "initiated",
+        createdAt: Date.now(),
+      });
+    }
+
     return null;
   },
 });
@@ -537,9 +1053,11 @@ export const markContributionInitiated = mutation({
 /**
  * Idempotently records a server-verified Novac payment and atomically checks
  * whether the pot has reached 100% funding and should trigger auto-fulfillment.
+ * Guards against late payments arriving after a pot is refunded/fulfilled.
  */
 export const recordVerifiedPayment = mutation({
   args: {
+    serverToken: v.string(),
     transactionReference: v.string(),
     amount: v.number(),
     channel: v.optional(v.string()),
@@ -547,19 +1065,36 @@ export const recordVerifiedPayment = mutation({
   },
   returns: v.object({
     alreadyProcessed: v.boolean(),
+    latePayment: v.boolean(),
     shouldFulfill: v.boolean(),
     potId: v.id("pots"),
     potSlug: v.string(),
+    potStatus: potStatusValidator,
     collectedAmount: v.number(),
     targetAmount: v.number(),
   }),
   handler: async (ctx, args) => {
-    const contribution = await ctx.db
-      .query("contributions")
+    await requireServerAuth(args.serverToken);
+
+    const attempt = await ctx.db
+      .query("paymentAttempts")
       .withIndex("by_transactionReference", (q) =>
         q.eq("transactionReference", args.transactionReference),
       )
       .first();
+
+    let contribution: Doc<"contributions"> | null = null;
+    if (attempt) {
+      contribution = await ctx.db.get(attempt.contributionId);
+    }
+    if (!contribution) {
+      contribution = await ctx.db
+        .query("contributions")
+        .withIndex("by_transactionReference", (q) =>
+          q.eq("transactionReference", args.transactionReference),
+        )
+        .first();
+    }
 
     if (!contribution) {
       throw new Error(
@@ -575,9 +1110,25 @@ export const recordVerifiedPayment = mutation({
     if (contribution.status === "paid") {
       return {
         alreadyProcessed: true,
+        latePayment: false,
         shouldFulfill: false,
         potId: pot._id,
         potSlug: pot.slug,
+        potStatus: pot.status,
+        collectedAmount: pot.collectedAmount,
+        targetAmount: pot.targetAmount,
+      };
+    }
+
+    // Never corrupt an already-settled, fulfilling, or refunded pot with a late payment
+    if (pot.status !== "collecting") {
+      return {
+        alreadyProcessed: false,
+        latePayment: true,
+        shouldFulfill: false,
+        potId: pot._id,
+        potSlug: pot.slug,
+        potStatus: pot.status,
         collectedAmount: pot.collectedAmount,
         targetAmount: pot.targetAmount,
       };
@@ -586,10 +1137,27 @@ export const recordVerifiedPayment = mutation({
     await ctx.db.patch(contribution._id, {
       status: "paid",
       paidAmount: args.amount,
+      transactionReference: args.transactionReference,
       novacChannel: args.channel ?? "card",
       novacDomain: args.domain ?? "test",
       paidAt: Date.now(),
     });
+
+    const contribAttempts = await ctx.db
+      .query("paymentAttempts")
+      .withIndex("by_contributionId", (q) =>
+        q.eq("contributionId", contribution._id),
+      )
+      .take(30);
+
+    for (const row of contribAttempts) {
+      await ctx.db.patch(row._id, {
+        status:
+          row.transactionReference === args.transactionReference
+            ? "paid"
+            : "superseded",
+      });
+    }
 
     const allContribs = await ctx.db
       .query("contributions")
@@ -601,19 +1169,21 @@ export const recordVerifiedPayment = mutation({
       return item.status === "paid" ? sum + item.paidAmount : sum;
     }, 0);
 
-    const reachedGoal =
-      newCollected >= pot.targetAmount && pot.status === "collecting";
+    const reachedGoal = newCollected >= pot.targetAmount;
+    const nextStatus = reachedGoal ? ("fulfilling" as const) : pot.status;
 
     await ctx.db.patch(pot._id, {
       collectedAmount: newCollected,
-      status: reachedGoal ? "fulfilling" : pot.status,
+      status: nextStatus,
     });
 
     return {
       alreadyProcessed: false,
+      latePayment: false,
       shouldFulfill: reachedGoal,
       potId: pot._id,
       potSlug: pot.slug,
+      potStatus: nextStatus,
       collectedAmount: newCollected,
       targetAmount: pot.targetAmount,
     };
@@ -622,6 +1192,7 @@ export const recordVerifiedPayment = mutation({
 
 export const recordVirtualAccountDeposit = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
     transactionReference: v.string(),
     amount: v.number(),
@@ -631,14 +1202,18 @@ export const recordVirtualAccountDeposit = mutation({
   },
   returns: v.object({
     alreadyProcessed: v.boolean(),
+    latePayment: v.boolean(),
     shouldFulfill: v.boolean(),
     potId: v.id("pots"),
     potSlug: v.string(),
+    potStatus: potStatusValidator,
     collectedAmount: v.number(),
     targetAmount: v.number(),
-    contributionId: v.id("contributions"),
+    contributionId: v.optional(v.id("contributions")),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const existingByRef = await ctx.db
       .query("contributions")
       .withIndex("by_transactionReference", (q) =>
@@ -654,12 +1229,27 @@ export const recordVirtualAccountDeposit = mutation({
     if (existingByRef && existingByRef.status === "paid") {
       return {
         alreadyProcessed: true,
+        latePayment: false,
         shouldFulfill: false,
         potId: pot._id,
         potSlug: pot.slug,
+        potStatus: pot.status,
         collectedAmount: pot.collectedAmount,
         targetAmount: pot.targetAmount,
         contributionId: existingByRef._id,
+      };
+    }
+
+    if (pot.status !== "collecting") {
+      return {
+        alreadyProcessed: false,
+        latePayment: true,
+        shouldFulfill: false,
+        potId: pot._id,
+        potSlug: pot.slug,
+        potStatus: pot.status,
+        collectedAmount: pot.collectedAmount,
+        targetAmount: pot.targetAmount,
       };
     }
 
@@ -671,16 +1261,14 @@ export const recordVirtualAccountDeposit = mutation({
     const unpaid = allContribs.filter(
       (c) => c.status !== "paid" && c.status !== "refunded",
     );
-    const isSlotOpen = (c: (typeof unpaid)[number]) =>
-      c.isOpenSlot === true || (!c.claimedByUserId && !c.roommateEmail);
 
-    // Prefer an open slot whose expectedAmount matches the transfer, then any unpaid exact match
     const exactMatch =
-      unpaid.find((c) => isSlotOpen(c) && c.expectedAmount === args.amount) ??
-      unpaid.find((c) => c.expectedAmount === args.amount);
+      unpaid.find(
+        (c) => isContributionOpen(c) && c.expectedAmount === args.amount,
+      ) ?? unpaid.find((c) => c.expectedAmount === args.amount);
 
     const senderName = args.originatorName?.trim();
-    let matchedId: typeof allContribs[number]["_id"];
+    let matchedId: Id<"contributions">;
 
     if (exactMatch) {
       matchedId = exactMatch._id;
@@ -691,7 +1279,7 @@ export const recordVirtualAccountDeposit = mutation({
         novacChannel: args.channel ?? "banktransfer",
         novacDomain: args.domain ?? "test",
         paidAt: Date.now(),
-        ...(isSlotOpen(exactMatch)
+        ...(isContributionOpen(exactMatch)
           ? {
               isOpenSlot: false,
               ...(senderName ? { roommateName: senderName } : {}),
@@ -720,19 +1308,21 @@ export const recordVirtualAccountDeposit = mutation({
         return item.status === "paid" ? sum + item.paidAmount : sum;
       }, 0) + (exactMatch ? 0 : args.amount);
 
-    const reachedGoal =
-      newCollected >= pot.targetAmount && pot.status === "collecting";
+    const reachedGoal = newCollected >= pot.targetAmount;
+    const nextStatus = reachedGoal ? ("fulfilling" as const) : pot.status;
 
     await ctx.db.patch(pot._id, {
       collectedAmount: newCollected,
-      status: reachedGoal ? "fulfilling" : pot.status,
+      status: nextStatus,
     });
 
     return {
       alreadyProcessed: false,
+      latePayment: false,
       shouldFulfill: reachedGoal,
       potId: pot._id,
       potSlug: pot.slug,
+      potStatus: nextStatus,
       collectedAmount: newCollected,
       targetAmount: pot.targetAmount,
       contributionId: matchedId,
@@ -742,13 +1332,17 @@ export const recordVirtualAccountDeposit = mutation({
 
 export const prepareFulfillmentRetry = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
   },
   returns: v.object({
     potId: v.id("pots"),
     slug: v.string(),
+    existingFulfillmentRef: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const pot = await ctx.db.get(args.potId);
     if (!pot) throw new Error("Pot not found");
     if (pot.status === "fulfilled") {
@@ -757,8 +1351,8 @@ export const prepareFulfillmentRetry = mutation({
     if (pot.status === "refunding" || pot.status === "refunded") {
       throw new Error("Cannot retry a refunded pot.");
     }
-    if (pot.status === "fulfilling") {
-      throw new Error("Fulfillment is already in progress for this pot.");
+    if (pot.status === "fulfilling" && pot.fulfillment?.status === "pending") {
+      throw new Error("Fulfillment is already processing with Novac.");
     }
     if (pot.collectedAmount < pot.targetAmount) {
       throw new Error("Pot has not reached 100% funding yet.");
@@ -768,17 +1362,26 @@ export const prepareFulfillmentRetry = mutation({
       status: "fulfilling",
     });
 
-    return { potId: pot._id, slug: pot.slug };
+    return {
+      potId: pot._id,
+      slug: pot.slug,
+      ...(pot.fulfillment?.reference
+        ? { existingFulfillmentRef: pot.fulfillment.reference }
+        : {}),
+    };
   },
 });
 
 export const recordFulfillment = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
     fulfillment: fulfillmentValidator,
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const pot = await ctx.db.get(args.potId);
     if (!pot) throw new Error("Pot not found");
 
@@ -797,19 +1400,37 @@ export const recordFulfillment = mutation({
   },
 });
 
+/**
+ * Atomically transitions a pot to "refunding" and returns ONLY contributions
+ * still in "paid" status. Blocks refunding fulfilled/fulfilling/refunded pots,
+ * while safely allowing recovery of a partially-refunded "refunding" pot.
+ */
 export const markPotRefunding = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
   },
   returns: v.array(contributionDocValidator),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const pot = await ctx.db.get(args.potId);
     if (!pot) throw new Error("Pot not found");
     if (pot.status === "fulfilled") {
       throw new Error("Cannot refund a pot that has already been fulfilled.");
     }
+    if (pot.status === "fulfilling") {
+      throw new Error(
+        "Cannot refund while settlement is in progress. Wait for Novac to confirm or fail first.",
+      );
+    }
+    if (pot.status === "refunded") {
+      throw new Error("This pot has already been refunded.");
+    }
 
-    await ctx.db.patch(args.potId, { status: "refunding" });
+    if (pot.status !== "refunding") {
+      await ctx.db.patch(args.potId, { status: "refunding" });
+    }
 
     const contribs = await ctx.db
       .query("contributions")
@@ -822,30 +1443,79 @@ export const markPotRefunding = mutation({
 
 export const markContributionRefunded = mutation({
   args: {
+    serverToken: v.string(),
     contributionId: v.id("contributions"),
     refundReference: v.string(),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
+    const contrib = await ctx.db.get(args.contributionId);
+    if (!contrib) throw new Error("Contribution not found");
+    if (contrib.status === "refunded") return null;
+
     await ctx.db.patch(args.contributionId, {
       status: "refunded",
       refundReference: args.refundReference,
     });
+
+    const allContribs = await ctx.db
+      .query("contributions")
+      .withIndex("by_potId", (q) => q.eq("potId", contrib.potId))
+      .take(100);
+
+    const remainingPaid = allContribs.reduce((sum, item) => {
+      if (item._id === contrib._id) return sum;
+      return item.status === "paid" ? sum + item.paidAmount : sum;
+    }, 0);
+
+    await ctx.db.patch(contrib.potId, {
+      collectedAmount: remainingPaid,
+    });
+
     return null;
   },
 });
 
 export const finalizePotRefunded = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
   },
-  returns: v.null(),
+  returns: v.object({
+    finalized: v.boolean(),
+    remainingPaidCount: v.number(),
+  }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
+    const contribs = await ctx.db
+      .query("contributions")
+      .withIndex("by_potId", (q) => q.eq("potId", args.potId))
+      .take(100);
+
+    const remainingPaid = contribs.filter((c) => c.status === "paid");
+    if (remainingPaid.length > 0) {
+      const remainingAmount = remainingPaid.reduce(
+        (sum, c) => sum + c.paidAmount,
+        0,
+      );
+      await ctx.db.patch(args.potId, {
+        status: "refunding",
+        collectedAmount: remainingAmount,
+      });
+      return {
+        finalized: false,
+        remainingPaidCount: remainingPaid.length,
+      };
+    }
+
     await ctx.db.patch(args.potId, {
       status: "refunded",
       collectedAmount: 0,
     });
-    return null;
+    return { finalized: true, remainingPaidCount: 0 };
   },
 });
 
@@ -873,6 +1543,7 @@ const reminderDocValidator = v.object({
 
 export const recordPaymentReminder = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
     contributionIds: v.array(v.id("contributions")),
     sentByUserId: v.string(),
@@ -889,9 +1560,11 @@ export const recordPaymentReminder = mutation({
     remindedNames: v.array(v.string()),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const pot = await ctx.db.get(args.potId);
     if (!pot) throw new Error("Pot not found.");
-    if (pot.status !== "collecting") {
+    if (pot.status !== "collecting" || pot.archivedAt !== undefined) {
       throw new Error("Reminders can only be sent for active collecting pots.");
     }
 
@@ -902,6 +1575,12 @@ export const recordPaymentReminder = mutation({
       const contrib = await ctx.db.get(contribId);
       if (!contrib || contrib.potId !== args.potId) continue;
       if (contrib.status === "paid" || contrib.status === "refunded") continue;
+      if (
+        contrib.lastRemindedAt &&
+        now - contrib.lastRemindedAt < REMINDER_COOLDOWN_MS
+      ) {
+        continue;
+      }
 
       await ctx.db.patch(contrib._id, {
         lastRemindedAt: now,
@@ -917,7 +1596,7 @@ export const recordPaymentReminder = mutation({
           ? { targetUserId: contrib.claimedByUserId }
           : {}),
         ...(contrib.roommateEmail
-          ? { targetEmail: contrib.roommateEmail.toLowerCase() }
+          ? { targetEmail: normalizeEmail(contrib.roommateEmail) }
           : {}),
         targetName: contrib.roommateName,
         amountDue: contrib.expectedAmount,
@@ -931,6 +1610,12 @@ export const recordPaymentReminder = mutation({
       remindedNames.push(contrib.roommateName);
     }
 
+    if (remindedNames.length === 0) {
+      throw new Error(
+        "A reminder was already sent within the last minute. Please wait a moment before nudging again.",
+      );
+    }
+
     return {
       remindedCount: remindedNames.length,
       remindedNames,
@@ -941,10 +1626,35 @@ export const recordPaymentReminder = mutation({
 export const listRemindersByPot = query({
   args: {
     potId: v.id("pots"),
+    viewerToken: v.optional(v.string()),
     limit: v.optional(v.number()),
   },
   returns: v.array(reminderDocValidator),
   handler: async (ctx, args) => {
+    const viewer = await resolveVerifiedViewer(ctx, args.viewerToken);
+    if (!viewer) return [];
+
+    const pot = await ctx.db.get(args.potId);
+    if (!pot) return [];
+
+    const isOrganizer = isIdentityMatch(viewer, {
+      userId: pot.creatorUserId,
+      email: pot.creatorEmail,
+    });
+    if (!isOrganizer) {
+      const contribs = await ctx.db
+        .query("contributions")
+        .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+        .take(100);
+      const isParticipant = contribs.some((c) =>
+        isIdentityMatch(viewer, {
+          userId: c.claimedByUserId,
+          email: c.roommateEmail,
+        }),
+      );
+      if (!isParticipant) return [];
+    }
+
     const cap = Math.min(Math.max(args.limit ?? 20, 1), 50);
     return await ctx.db
       .query("paymentReminders")
@@ -954,10 +1664,9 @@ export const listRemindersByPot = query({
   },
 });
 
-export const listPendingForUser = query({
+export const listPendingForViewer = query({
   args: {
-    userId: v.string(),
-    email: v.optional(v.string()),
+    viewerToken: v.optional(v.string()),
   },
   returns: v.array(
     v.object({
@@ -976,16 +1685,17 @@ export const listPendingForUser = query({
     }),
   ),
   handler: async (ctx, args) => {
-    const byUser = args.userId
-      ? await ctx.db
-          .query("contributions")
-          .withIndex("by_claimedByUserId", (q) =>
-            q.eq("claimedByUserId", args.userId),
-          )
-          .take(60)
-      : [];
+    const viewer = await resolveVerifiedViewer(ctx, args.viewerToken);
+    if (!viewer) return [];
 
-    const normalizedEmail = args.email?.trim().toLowerCase() ?? "";
+    const byUser = await ctx.db
+      .query("contributions")
+      .withIndex("by_claimedByUserId", (q) =>
+        q.eq("claimedByUserId", viewer.userId),
+      )
+      .take(60);
+
+    const normalizedEmail = normalizeEmail(viewer.email);
     const byEmail = normalizedEmail
       ? await ctx.db
           .query("contributions")
@@ -1021,9 +1731,9 @@ export const listPendingForUser = query({
       const latestReminder = potReminders.find(
         (r) =>
           r.contributionId === c._id ||
-          (Boolean(args.userId) && r.targetUserId === args.userId) ||
+          r.targetUserId === viewer.userId ||
           (Boolean(normalizedEmail) &&
-            r.targetEmail?.toLowerCase() === normalizedEmail),
+            normalizeEmail(r.targetEmail) === normalizedEmail),
       );
 
       items.push({
@@ -1037,8 +1747,12 @@ export const listPendingForUser = query({
         status: c.status,
         ...(c.lastRemindedAt ? { lastRemindedAt: c.lastRemindedAt } : {}),
         reminderCount: c.reminderCount ?? 0,
-        ...(latestReminder ? { latestReminderMessage: latestReminder.message } : {}),
-        ...(latestReminder ? { latestReminderSender: latestReminder.sentByName } : {}),
+        ...(latestReminder
+          ? { latestReminderMessage: latestReminder.message }
+          : {}),
+        ...(latestReminder
+          ? { latestReminderSender: latestReminder.sentByName }
+          : {}),
       });
     }
 
@@ -1049,6 +1763,7 @@ export const listPendingForUser = query({
 
 export const setPotArchived = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
     archived: v.boolean(),
     actorUserId: v.string(),
@@ -1060,17 +1775,20 @@ export const setPotArchived = mutation({
     title: v.string(),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const pot = await ctx.db.get(args.potId);
     if (!pot) throw new Error("Pot not found.");
 
-    const normalizedEmail = args.actorEmail.trim().toLowerCase();
-    const isOrganizer =
-      (Boolean(pot.creatorUserId) && pot.creatorUserId === args.actorUserId) ||
-      (Boolean(normalizedEmail) &&
-        pot.creatorEmail.toLowerCase() === normalizedEmail);
+    const isOrganizer = isIdentityMatch(
+      { userId: args.actorUserId, email: args.actorEmail },
+      { userId: pot.creatorUserId, email: pot.creatorEmail },
+    );
 
     if (!isOrganizer) {
-      throw new Error("Only the pot organizer can archive or restore this pot.");
+      throw new Error(
+        "Only the pot organizer can archive or restore this pot.",
+      );
     }
 
     if (args.archived) {
@@ -1120,6 +1838,7 @@ export const setPotArchived = mutation({
 
 export const deletePot = mutation({
   args: {
+    serverToken: v.string(),
     potId: v.id("pots"),
     actorUserId: v.string(),
     actorEmail: v.string(),
@@ -1130,14 +1849,15 @@ export const deletePot = mutation({
     title: v.string(),
   }),
   handler: async (ctx, args) => {
+    await requireServerAuth(args.serverToken);
+
     const pot = await ctx.db.get(args.potId);
     if (!pot) throw new Error("Pot not found.");
 
-    const normalizedEmail = args.actorEmail.trim().toLowerCase();
-    const isOrganizer =
-      (Boolean(pot.creatorUserId) && pot.creatorUserId === args.actorUserId) ||
-      (Boolean(normalizedEmail) &&
-        pot.creatorEmail.toLowerCase() === normalizedEmail);
+    const isOrganizer = isIdentityMatch(
+      { userId: args.actorUserId, email: args.actorEmail },
+      { userId: pot.creatorUserId, email: pot.creatorEmail },
+    );
 
     if (!isOrganizer) {
       throw new Error("Only the pot organizer can delete this pot.");
@@ -1184,11 +1904,18 @@ export const deletePot = mutation({
       );
     }
 
+    const attempts = await ctx.db
+      .query("paymentAttempts")
+      .withIndex("by_potId", (q) => q.eq("potId", pot._id))
+      .take(200);
+    for (const attempt of attempts) {
+      await ctx.db.delete(attempt._id);
+    }
+
     const reminders = await ctx.db
       .query("paymentReminders")
       .withIndex("by_potId", (q) => q.eq("potId", pot._id))
       .take(200);
-
     for (const reminder of reminders) {
       await ctx.db.delete(reminder._id);
     }

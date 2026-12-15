@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useAuth, useUser } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -21,22 +21,20 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import { formatNgn } from "@/lib/format";
-import { useConvexConfigured } from "./ConvexClientProvider";
+import {
+  useConvexConfigured,
+  useConvexViewerSession,
+} from "./ConvexClientProvider";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
-function HouseholdsLiveContent({
-  userId,
-  email,
-}: {
-  userId: string;
-  email: string;
-}) {
+function HouseholdsLiveContent() {
   const router = useRouter();
-  const households = useQuery(api.households.listForUser, {
-    userId,
-    email: email || undefined,
-  });
+  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const households = useQuery(
+    api.households.listForViewer,
+    isSessionReady && viewerToken ? { viewerToken } : "skip",
+  );
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
@@ -256,7 +254,7 @@ function HouseholdsLiveContent({
                 Have a household invite code?
               </div>
               <div className="text-xs text-[#656B72]">
-                Enter the 6-character code from your flatmate to join their
+                Enter the invite code from your flatmate to join their
                 household.
               </div>
             </div>
@@ -267,9 +265,9 @@ function HouseholdsLiveContent({
               type="text"
               value={inviteCode}
               onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-              maxLength={10}
-              placeholder="e.g. RM4K9P"
-              className="rumi-input min-h-[42px] w-36 py-2 text-center font-mono text-sm font-bold uppercase tracking-widest sm:w-40"
+              maxLength={12}
+              placeholder="e.g. RM4K9P2Q"
+              className="rumi-input min-h-[42px] w-36 py-2 text-center font-mono text-sm font-bold uppercase tracking-widest sm:w-44"
             />
             <button
               type="submit"
@@ -419,11 +417,8 @@ function HouseholdsLiveContent({
 }
 
 export function HouseholdsClient() {
-  const { isSignedIn, userId } = useAuth();
-  const { user } = useUser();
+  const { isSignedIn } = useAuth();
   const convexConfigured = useConvexConfigured();
-  const email =
-    user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
 
   return (
     <div className="min-h-[100dvh] bg-[#F5F6F8] pb-[calc(env(safe-area-inset-bottom)+7rem)] pt-24 sm:pb-24 sm:pt-28">
@@ -457,7 +452,7 @@ export function HouseholdsClient() {
             </div>
           </div>
         ) : convexConfigured ? (
-          <HouseholdsLiveContent userId={userId ?? ""} email={email} />
+          <HouseholdsLiveContent />
         ) : (
           <div className="rumi-surface p-8 text-center">
             <h1 className="font-display text-2xl font-bold text-[#191C1F]">

@@ -12,6 +12,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { formatNgn } from "@/lib/format";
+import { copyTextSafely } from "@/lib/clipboard";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -86,7 +87,8 @@ export function PotQrModal({
   }, [open, onClose]);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(shareUrl);
+    const ok = await copyTextSafely(shareUrl);
+    if (!ok) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };

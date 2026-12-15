@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
+import { createConvexServerToken } from "@/lib/convex-server";
 import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
 
 export async function DELETE(
@@ -21,7 +22,10 @@ export async function DELETE(
     }
 
     const { slug } = await context.params;
-    const record = await fetchQuery(api.households.getBySlug, { slug });
+    const record = await fetchQuery(api.households.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json(
         { error: "Household not found." },
@@ -30,12 +34,14 @@ export async function DELETE(
     }
 
     const result = await fetchMutation(api.households.deleteHousehold, {
+      serverToken: createConvexServerToken(),
       householdId: record.household._id,
       actorUserId: authResult.user.userId,
       actorEmail: authResult.user.email,
     });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       eventType: "household_deleted",
       endpoint: `DELETE /api/households/${slug}`,
       status: "success",

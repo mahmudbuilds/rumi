@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import { createConvexServerToken } from "@/lib/convex-server";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
 
 export async function PATCH(
   req: NextRequest,
@@ -21,12 +26,18 @@ export async function PATCH(
     }
 
     const { slug } = await context.params;
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found." }, { status: 404 });
     }
 
-    const body = (await req.json()) as { archived?: boolean };
+    const parsed = await parseJsonObject<{ archived?: boolean }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
+
     if (typeof body.archived !== "boolean") {
       return NextResponse.json(
         { error: "Expected a boolean 'archived' flag." },
@@ -35,6 +46,7 @@ export async function PATCH(
     }
 
     const updated = await fetchMutation(api.pots.setPotArchived, {
+      serverToken: createConvexServerToken(),
       potId: record.pot._id,
       archived: body.archived,
       actorUserId: authResult.user.userId,
@@ -42,6 +54,7 @@ export async function PATCH(
     });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potId: record.pot._id,
       potSlug: updated.slug,
       eventType: body.archived ? "pot_archived" : "pot_unarchived",
@@ -87,18 +100,23 @@ export async function DELETE(
     }
 
     const { slug } = await context.params;
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found." }, { status: 404 });
     }
 
     const deleted = await fetchMutation(api.pots.deletePot, {
+      serverToken: createConvexServerToken(),
       potId: record.pot._id,
       actorUserId: authResult.user.userId,
       actorEmail: authResult.user.email,
     });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potSlug: deleted.slug,
       eventType: "pot_deleted",
       endpoint: `DELETE /api/pots/${slug}`,

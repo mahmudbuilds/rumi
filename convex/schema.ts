@@ -42,6 +42,7 @@ export const auditEventTypeValidator = v.union(
   v.literal("pot_unarchived"),
   v.literal("pot_deleted"),
   v.literal("household_deleted"),
+  v.literal("late_payment"),
   v.literal("error"),
 );
 
@@ -152,6 +153,8 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_status", ["status"])
     .index("by_createdAt", ["createdAt"])
+    .index("by_creatorUserId", ["creatorUserId"])
+    .index("by_creatorEmail", ["creatorEmail"])
     .index("by_householdId", ["householdId"])
     .index("by_virtualAccountNumber", ["virtualAccount.accountNumber"])
     .index("by_virtualAccountReference", ["virtualAccount.reference"])
@@ -180,6 +183,24 @@ export default defineSchema({
     .index("by_transactionReference", ["transactionReference"])
     .index("by_claimedByUserId", ["claimedByUserId"])
     .index("by_roommateEmail", ["roommateEmail"]),
+
+  paymentAttempts: defineTable({
+    potId: v.id("pots"),
+    potSlug: v.string(),
+    contributionId: v.id("contributions"),
+    transactionReference: v.string(),
+    amount: v.number(),
+    status: v.union(
+      v.literal("initiated"),
+      v.literal("paid"),
+      v.literal("superseded"),
+      v.literal("failed"),
+    ),
+    createdAt: v.number(),
+  })
+    .index("by_transactionReference", ["transactionReference"])
+    .index("by_contributionId", ["contributionId"])
+    .index("by_potId", ["potId"]),
 
   paymentReminders: defineTable({
     potId: v.id("pots"),

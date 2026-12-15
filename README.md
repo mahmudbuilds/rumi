@@ -83,7 +83,7 @@ rumi/
 - [Bun](https://bun.sh) `1.4+` (or Node.js `20.9+`)
 - A [Convex](https://dashboard.convex.dev) project
 - A [Clerk](https://dashboard.clerk.com) application
-- [Novac](https://novacpayment.com) test or live API keys
+- [Novac](https://novacpayment.com) **test API keys** (`nc_testpk_` / `nc_testsk_` — live keys are intentionally blocked)
 
 ### 1. Clone & Install
 
@@ -104,14 +104,15 @@ cp .env.example .env.local
 | Variable | Description |
 | --- | --- |
 | `NEXT_PUBLIC_CONVEX_URL` | Convex deployment URL (populated by `bunx convex dev`) |
-| `NOVAC_PUBLIC_KEY` | Novac public key (`nc_testpk_...` or `nc_livepk_...`) |
-| `NOVAC_SECRET_KEY` | Novac secret key (`nc_testsk_...` or `nc_livesk_...`) |
+| `NOVAC_PUBLIC_KEY` | Novac **test** public key (`nc_testpk_...` — live keys are blocked) |
+| `NOVAC_SECRET_KEY` | Novac **test** secret key (`nc_testsk_...` — live keys are blocked) |
 | `NOVAC_BASE_URL` | Defaults to `https://api.novacpayment.com` |
 | `NOVAC_BILLS_BASE_URL` | Defaults to `https://integrations.novacpayment.com` |
 | `NOVAC_WEBHOOK_ALLOWED_IPS` | Allowed Novac webhook IP(s), defaults to `18.233.137.110` |
 | `NEXT_PUBLIC_APP_URL` | Public origin for checkout callback (e.g. `http://localhost:3000`) |
+| `CONVEX_SERVER_SECRET` | Optional HMAC signing secret shared between Next.js and Convex (defaults to `CLERK_SECRET_KEY`) |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk publishable key |
-| `CLERK_SECRET_KEY` | Clerk secret key |
+| `CLERK_SECRET_KEY` | Clerk secret key (also set on your Convex deployment) |
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL` | `/sign-in` |
 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | `/sign-up` |
 

@@ -14,6 +14,7 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { formatNgn, formatReceiptDateTime } from "@/lib/format";
+import { copyTextSafely } from "@/lib/clipboard";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -288,7 +289,8 @@ export function ReceiptModal({
 
   const handleCopyText = async () => {
     if (!receiptText) return;
-    await navigator.clipboard.writeText(receiptText);
+    const ok = await copyTextSafely(receiptText);
+    if (!ok) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
   };
@@ -364,7 +366,7 @@ export function ReceiptModal({
             </div>
 
             {/* Body */}
-            <div className="max-h-[60vh] overflow-y-auto p-5 sm:p-6">
+            <div className="max-h-[60vh] overflow-y-auto p-5 print:max-h-none print:overflow-visible sm:p-6">
               {receipt.token && (
                 <div className="mb-4 rounded-2xl border border-[#0B7A43]/20 bg-[#E7F7EE] p-4">
                   <div className="text-[11px] font-semibold uppercase tracking-wide text-[#0B7A43]">

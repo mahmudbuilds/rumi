@@ -25,7 +25,14 @@ type SignInView = "credentials" | "email-code" | "mfa" | "forgot-request" | "for
 function getSafeRedirectUrl(raw: string | null): string {
   if (!raw) return "/dashboard";
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/dashboard";
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    /[\r\n]/.test(trimmed)
+  ) {
+    return "/dashboard";
+  }
   return trimmed;
 }
 
@@ -42,6 +49,7 @@ export function CustomSignIn() {
   const [showPassword, setShowPassword] = useState(false);
   const [code, setCode] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [resetCodeVerified, setResetCodeVerified] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
 
@@ -88,7 +96,15 @@ export function CustomSignIn() {
       signIn.status === "needs_second_factor" ||
       signIn.status === "needs_client_trust"
     ) {
-      await signIn.mfa.sendEmailCode();
+      const mfaRes = await signIn.mfa.sendEmailCode();
+      if (mfaRes.error) {
+        setLocalError(
+          mfaRes.error.longMessage ||
+            mfaRes.error.message ||
+            "Email verification is not available for this account's MFA method.",
+        );
+        return;
+      }
       setInfoMessage(`We sent a 6-digit verification code to ${email.trim()}.`);
       setView("mfa");
       return;
@@ -132,7 +148,29 @@ export function CustomSignIn() {
 
     if (signIn.status === "complete") {
       await finalizeSession();
+      return;
     }
+
+    if (
+      signIn.status === "needs_second_factor" ||
+      signIn.status === "needs_client_trust"
+    ) {
+      const mfaRes = await signIn.mfa.sendEmailCode();
+      if (mfaRes.error) {
+        setLocalError(
+          mfaRes.error.longMessage ||
+            mfaRes.error.message ||
+            "Additional verification is required to complete sign-in.",
+        );
+        return;
+      }
+      setCode("");
+      setInfoMessage(`We sent a 6-digit verification code to ${email.trim()}.`);
+      setView("mfa");
+      return;
+    }
+
+    setLocalError("Additional verification is required to complete sign-in.");
   };
 
   const handleVerifyMfa = async (e: React.FormEvent) => {
@@ -147,13 +185,17 @@ export function CustomSignIn() {
 
     if (signIn.status === "complete") {
       await finalizeSession();
+      return;
     }
+
+    setLocalError("Sign-in could not be completed. Please try again.");
   };
 
   const handleForgotRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
     setInfoMessage(null);
+    setResetCodeVerified(false);
 
     const createRes = await signIn.create({ identifier: email.trim() });
     if (createRes.error) {
@@ -169,6 +211,7 @@ export function CustomSignIn() {
       return;
     }
 
+    setCode("");
     setInfoMessage(`Reset code sent to ${email.trim()}.`);
     setView("forgot-reset");
   };
@@ -177,14 +220,19 @@ export function CustomSignIn() {
     e.preventDefault();
     setLocalError(null);
 
-    const verifyRes = await signIn.resetPasswordEmailCode.verifyCode({
-      code: code.trim(),
-    });
-    if (verifyRes.error) {
-      setLocalError(
-        verifyRes.error.longMessage || verifyRes.error.message || "Invalid reset code.",
-      );
-      return;
+    if (!resetCodeVerified) {
+      const verifyRes = await signIn.resetPasswordEmailCode.verifyCode({
+        code: code.trim(),
+      });
+      if (verifyRes.error) {
+        setLocalError(
+          verifyRes.error.longMessage ||
+            verifyRes.error.message ||
+            "Invalid reset code.",
+        );
+        return;
+      }
+      setResetCodeVerified(true);
     }
 
     const submitRes = await signIn.resetPasswordEmailCode.submitPassword({
@@ -200,8 +248,14 @@ export function CustomSignIn() {
     }
 
     if (signIn.status === "complete") {
+      setResetCodeVerified(false);
       await finalizeSession();
+      return;
     }
+
+    setLocalError(
+      "Password updated, but additional verification is required to sign in.",
+    );
   };
 
   const handleSSO = async (strategy: "oauth_google" | "oauth_apple") => {
@@ -589,7 +643,10 @@ export function CustomSignIn() {
                   inputMode="numeric"
                   required
                   value={code}
-                  onChange={(e) => setCode(e.target.value)}
+                  onChange={(e) => {
+                    setCode(e.target.value);
+                    setResetCodeVerified(false);
+                  }}
                   placeholder="123456"
                   className="rumi-input font-mono text-center text-base tracking-[0.25em]"
                 />
@@ -606,6 +663,7 @@ export function CustomSignIn() {
                   id="reset-password"
                   type="password"
                   required
+                  minLength={8}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Minimum 8 characters"
@@ -621,6 +679,21 @@ export function CustomSignIn() {
                 <span>{isBusy ? "Updating password..." : "Update password & sign in"}</span>
               </button>
             </form>
+
+            <button
+              type="button"
+              onClick={() => {
+                signIn.reset();
+                setCode("");
+                setNewPassword("");
+                setResetCodeVerified(false);
+                setLocalError(null);
+                setView("credentials");
+              }}
+              className="mt-4 min-h-[44px] w-full text-center text-xs font-semibold text-[#656B72] hover:text-[#191C1F]"
+            >
+              Back to sign in
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

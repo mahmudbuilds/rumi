@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../convex/_generated/api";
+import { createConvexServerToken } from "./convex-server";
 import {
   isNovacPendingStatus,
   isNovacSuccessfulStatus,
@@ -28,31 +29,14 @@ function normalizeOrigin(raw: string | null | undefined): string | null {
 }
 
 /**
- * Resolves the active public app origin for payment redirect callbacks.
- * Prefers the incoming request's forwarded host/origin so production, preview,
- * and localhost sessions always redirect back to the exact origin the user came from,
- * falling back to NEXT_PUBLIC_APP_URL when needed.
+ * Resolves the trusted public app origin for payment redirect callbacks.
+ * Always prefers configured `NEXT_PUBLIC_APP_URL` and never trusts spoofable
+ * `X-Forwarded-Host` or `Origin` request headers.
  */
-export function resolveAppOrigin(req: NextRequest): string {
-  const forwardedHost = req.headers
-    .get("x-forwarded-host")
-    ?.split(",")[0]
-    ?.trim();
-  const forwardedProto =
-    req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
-
-  if (forwardedHost) {
-    const forwardedOrigin = normalizeOrigin(
-      `${forwardedProto}://${forwardedHost}`,
-    );
-    if (forwardedOrigin) {
-      return forwardedOrigin;
-    }
-  }
-
-  const headerOrigin = normalizeOrigin(req.headers.get("origin"));
-  if (headerOrigin) {
-    return headerOrigin;
+export function resolveAppOrigin(req: Pick<NextRequest, "nextUrl">): string {
+  const configuredOrigin = normalizeOrigin(process.env.NEXT_PUBLIC_APP_URL);
+  if (configuredOrigin) {
+    return configuredOrigin;
   }
 
   const requestOrigin = normalizeOrigin(req.nextUrl.origin);
@@ -60,9 +44,7 @@ export function resolveAppOrigin(req: NextRequest): string {
     return requestOrigin;
   }
 
-  return (
-    normalizeOrigin(process.env.NEXT_PUBLIC_APP_URL) || "http://localhost:3000"
-  );
+  return "http://localhost:3000";
 }
 
 /**
@@ -107,6 +89,11 @@ export type VerifyContributionResult =
       channel: string;
     }
   | {
+      outcome: "late_payment";
+      potSlug: string;
+      status: string;
+    }
+  | {
       outcome: "pending" | "failed";
       potSlug: string;
       status: string;
@@ -117,10 +104,10 @@ function sleep(ms: number) {
 }
 
 /**
- * Server-side, idempotent verification of a Novac checkout contribution.
+ * Server-side, idempotent verification of a Novac Test API checkout contribution.
  * Never trusts client query status — always calls Novac's Verify API with
- * NOVAC_SECRET_KEY, validates amount/currency/reference, records payment once,
- * and triggers automatic pot fulfillment when 100% funded.
+ * NOVAC_SECRET_KEY, strictly validates reference/currency/amount/test-domain,
+ * records payment once, and triggers automatic pot fulfillment at 100%.
  */
 export async function verifyAndRecordContributionPayment(opts: {
   reference: string;
@@ -131,6 +118,7 @@ export async function verifyAndRecordContributionPayment(opts: {
 }): Promise<VerifyContributionResult> {
   const reference = opts.reference.trim();
   const existing = await fetchQuery(api.pots.getContributionByReference, {
+    serverToken: createConvexServerToken(),
     transactionReference: reference,
   });
 
@@ -173,28 +161,55 @@ export async function verifyAndRecordContributionPayment(opts: {
 
   const data = verification.data;
   const remoteStatus = String(data?.status ?? "pending").trim();
-  const matchesReference =
-    !data?.transactionReference ||
-    data.transactionReference.trim() === reference;
+  const remoteRef = data?.transactionReference?.trim() ?? "";
+  const remoteCurrency = data?.currency?.trim().toUpperCase() ?? "";
+  const remoteDomain = data?.domain?.trim().toLowerCase() ?? "test";
+  const verifiedAmount = Number(data?.amount);
 
   const isValid =
     verification.status === true &&
     isNovacSuccessfulStatus(remoteStatus) &&
-    matchesReference &&
-    (data?.currency?.toUpperCase() ?? "NGN") === "NGN" &&
-    Number(data?.amount) >= contribution.expectedAmount;
+    remoteRef === reference &&
+    remoteCurrency === "NGN" &&
+    remoteDomain === "test" &&
+    Number.isFinite(verifiedAmount) &&
+    verifiedAmount >= contribution.expectedAmount;
 
   if (isValid) {
-    const verifiedAmount = Number(data.amount);
     const channel = data.channel || "card";
-    const domain = data.domain || "test";
+    const domain = "test";
 
     const recorded = await fetchMutation(api.pots.recordVerifiedPayment, {
+      serverToken: createConvexServerToken(),
       transactionReference: reference,
       amount: verifiedAmount,
       channel,
       domain,
     });
+
+    if (recorded.latePayment) {
+      await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
+        potId: pot._id,
+        potSlug: pot.slug,
+        eventType: "late_payment",
+        endpoint: `GET /api/v1/checkout/${reference}/verify`,
+        reference,
+        status: "error",
+        summary: `Late payment NGN ${verifiedAmount.toLocaleString()} arrived after pot status became "${recorded.potStatus}" — not credited to pot`,
+        payloadPreview: JSON.stringify({
+          status: data.status,
+          amount: data.amount,
+          potStatus: recorded.potStatus,
+          source: opts.source,
+        }),
+      });
+      return {
+        outcome: "late_payment",
+        potSlug: pot.slug,
+        status: recorded.potStatus,
+      };
+    }
 
     if (!recorded.alreadyProcessed) {
       const sourceLabel =
@@ -205,6 +220,7 @@ export async function verifyAndRecordContributionPayment(opts: {
             : "Manual re-verify confirmed";
 
       await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
         potId: pot._id,
         potSlug: pot.slug,
         eventType: "checkout_verified",
@@ -224,7 +240,25 @@ export async function verifyAndRecordContributionPayment(opts: {
     }
 
     if (recorded.shouldFulfill) {
-      await executePotFulfillment(recorded.potSlug);
+      try {
+        await executePotFulfillment(recorded.potSlug);
+      } catch (fulfillErr) {
+        const errMsg =
+          fulfillErr instanceof Error
+            ? fulfillErr.message
+            : "Unexpected fulfillment error";
+        await fetchMutation(api.pots.recordFulfillment, {
+          serverToken: createConvexServerToken(),
+          potId: pot._id,
+          fulfillment: {
+            reference: `ERR-${reference.slice(-12)}`,
+            status: "failed",
+            providerMessage: errMsg,
+            completedAt: Date.now(),
+            mode: "sandbox_simulated",
+          },
+        });
+      }
     }
 
     return {
@@ -244,6 +278,7 @@ export async function verifyAndRecordContributionPayment(opts: {
     const prefix =
       opts.source === "callback" ? "Verification" : "Manual re-verify";
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       potSlug: pot.slug,
       eventType: "checkout_verified",
@@ -306,23 +341,28 @@ export async function handlePaymentCallback(
         ? "verified"
         : result.outcome === "pending"
           ? "pending"
-          : "failed";
+          : result.outcome === "late_payment"
+            ? "late"
+            : "failed";
 
     return NextResponse.redirect(
       `${appOrigin}/pot/${result.potSlug}?payment=${paymentState}&ref=${encodeURIComponent(reference)}&from_checkout=1`,
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "verification_error";
-    await fetchMutation(api.audit.logEvent, {
-      eventType: "error",
-      endpoint: `GET /api/v1/checkout/${reference}/verify`,
-      reference,
-      status: "error",
-      summary: `Callback verification error: ${msg}`,
-    });
+    try {
+      await fetchMutation(api.audit.logEvent, {
+        serverToken: createConvexServerToken(),
+        eventType: "error",
+        endpoint: `GET /api/v1/checkout/${reference}/verify`,
+        reference,
+        status: "error",
+        summary: `Callback verification error: ${msg}`,
+      });
+    } catch {
+      // Non-blocking audit log on failure
+    }
 
-    return NextResponse.redirect(
-      `${appOrigin}/?payment=error&message=${encodeURIComponent(msg)}`,
-    );
+    return NextResponse.redirect(`${appOrigin}/?payment=error`);
   }
 }

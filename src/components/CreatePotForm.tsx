@@ -28,7 +28,10 @@ import {
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import { formatNgn } from "@/lib/format";
-import { useConvexConfigured } from "./ConvexClientProvider";
+import {
+  useConvexConfigured,
+  useConvexViewerSession,
+} from "./ConvexClientProvider";
 import { SearchableSelect, type SearchableOption } from "./SearchableSelect";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
@@ -162,22 +165,19 @@ interface SelectedHouseholdInfo {
 }
 
 function HouseholdSelectorBanner({
-  userId,
-  email,
   initialSlug,
   selectedSlug,
   onSelect,
 }: {
-  userId: string;
-  email: string;
   initialSlug: string | null;
   selectedSlug: string;
   onSelect: (hh: SelectedHouseholdInfo | null) => void;
 }) {
-  const households = useQuery(api.households.listForUser, {
-    userId,
-    email: email || undefined,
-  });
+  const { viewerToken, isSessionReady } = useConvexViewerSession();
+  const households = useQuery(
+    api.households.listForViewer,
+    isSessionReady && viewerToken ? { viewerToken } : "skip",
+  );
   const autoAppliedRef = useRef(false);
 
   useEffect(() => {
@@ -959,8 +959,6 @@ export function CreatePotForm() {
           {/* Optional Persistent Household Picker */}
           {convexConfigured && userId && (
             <HouseholdSelectorBanner
-              userId={userId}
-              email={clerkPrimaryEmail}
               initialSlug={initialHouseholdSlug}
               selectedSlug={selectedHousehold?.slug ?? ""}
               onSelect={handleSelectHousehold}
@@ -1211,8 +1209,14 @@ export function CreatePotForm() {
                       min={meterVerified?.minimumAmount ?? 500}
                       step={1}
                       required
-                      value={targetAmount}
-                      onChange={(e) => setTargetAmount(Number(e.target.value))}
+                      value={targetAmount === 0 ? "" : targetAmount}
+                      onChange={(e) =>
+                        setTargetAmount(
+                          e.target.value === ""
+                            ? 0
+                            : Math.max(0, Number(e.target.value)),
+                        )
+                      }
                       className="rumi-input font-mono sm:w-64"
                     />
                     <div className="flex flex-wrap gap-1.5">
@@ -1525,8 +1529,14 @@ export function CreatePotForm() {
                         min={100}
                         step={1}
                         required
-                        value={targetAmount}
-                        onChange={(e) => setTargetAmount(Number(e.target.value))}
+                        value={targetAmount === 0 ? "" : targetAmount}
+                        onChange={(e) =>
+                          setTargetAmount(
+                            e.target.value === ""
+                              ? 0
+                              : Math.max(0, Number(e.target.value)),
+                          )
+                        }
                         className="rumi-input font-mono"
                       />
                     </div>
@@ -1873,12 +1883,14 @@ export function CreatePotForm() {
                               min={1}
                               required
                               aria-label={`Custom share amount for ${slotTitle}`}
-                              value={row.customAmount}
+                              value={row.customAmount === 0 ? "" : row.customAmount}
                               onChange={(e) =>
                                 updateRoommate(
                                   row.id,
                                   "customAmount",
-                                  Number(e.target.value),
+                                  e.target.value === ""
+                                    ? 0
+                                    : Math.max(0, Number(e.target.value)),
                                 )
                               }
                               className="min-h-[42px] w-full rounded-xl border border-black/10 bg-white py-2 pl-7 pr-3 font-mono text-sm text-[#191C1F] outline-none focus:border-[#191C1F] sm:min-h-0 sm:text-xs"

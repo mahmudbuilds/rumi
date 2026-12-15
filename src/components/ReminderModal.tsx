@@ -14,6 +14,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatNgn } from "@/lib/format";
+import { copyTextSafely } from "@/lib/clipboard";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
@@ -115,12 +116,18 @@ export function ReminderModal({
       }
 
       if (channel === "copy") {
-        await navigator.clipboard.writeText(json.message || message);
-        setCopiedDone(true);
-        onSuccess(
-          `Reminder logged and copied for ${json.remindedNames?.join(", ") || "unpaid roommates"}.`,
-        );
-        setTimeout(() => handleClose(), 700);
+        const copied = await copyTextSafely(json.message || message);
+        if (copied) {
+          setCopiedDone(true);
+          onSuccess(
+            `Reminder logged and copied for ${json.remindedNames?.join(", ") || "unpaid roommates"}.`,
+          );
+          setTimeout(() => handleClose(), 700);
+        } else {
+          onSuccess(
+            `Reminder logged for ${json.remindedNames?.join(", ") || "unpaid roommates"}. Select and copy the message text manually.`,
+          );
+        }
         return;
       }
 

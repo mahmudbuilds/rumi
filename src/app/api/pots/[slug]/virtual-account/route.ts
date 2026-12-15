@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
+import { createConvexServerToken } from "@/lib/convex-server";
 import {
   NovacApiError,
   generateNovacReference,
@@ -30,22 +31,67 @@ export async function POST(
     }
 
     const { slug } = await context.params;
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found" }, { status: 404 });
     }
 
-    const { pot } = record;
+    const { pot, contributions } = record;
+    const normalizedEmail = authResult.user.email.trim().toLowerCase();
+    const isOrganizer =
+      (Boolean(pot.creatorUserId) &&
+        pot.creatorUserId === authResult.user.userId) ||
+      (Boolean(normalizedEmail) &&
+        pot.creatorEmail.toLowerCase() === normalizedEmail);
+    const isParticipant = contributions.some(
+      (c) =>
+        c.claimedByUserId === authResult.user.userId ||
+        (Boolean(normalizedEmail) &&
+          c.roommateEmail?.toLowerCase() === normalizedEmail),
+    );
+
+    if (!isOrganizer && !isParticipant) {
+      return NextResponse.json(
+        {
+          error:
+            "Only the pot organizer or a claimed participant can provision a transfer account.",
+        },
+        { status: 403 },
+      );
+    }
+
     if (pot.virtualAccount) {
       return NextResponse.json({ virtualAccount: pot.virtualAccount });
     }
 
-    const { configured } = isNovacConfigured();
+    if (pot.archivedAt !== undefined || pot.status !== "collecting") {
+      return NextResponse.json(
+        {
+          error:
+            "Dedicated bank accounts can only be provisioned for active collecting pots.",
+        },
+        { status: 400 },
+      );
+    }
+
+    const { configured, liveKeyRejected } = isNovacConfigured();
+    if (liveKeyRejected) {
+      return NextResponse.json(
+        {
+          error:
+            "Live Novac keys are blocked. Configure Novac Test API keys (nc_testpk_ / nc_testsk_).",
+        },
+        { status: 403 },
+      );
+    }
     if (!configured) {
       return NextResponse.json(
         {
           error:
-            "Add NOVAC_PUBLIC_KEY and NOVAC_SECRET_KEY to .env.local to provision a dedicated Novac Virtual Account.",
+            "Add NOVAC_PUBLIC_KEY (nc_testpk_...) and NOVAC_SECRET_KEY (nc_testsk_...) to .env.local to provision a dedicated Novac Test Virtual Account.",
         },
         { status: 503 },
       );
@@ -91,23 +137,25 @@ export async function POST(
       accountType: vaRes.data.accountType || "reserved",
     };
 
-    await fetchMutation(api.pots.attachVirtualAccount, {
+    const attached = await fetchMutation(api.pots.attachVirtualAccount, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       virtualAccount,
     });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       potSlug: pot.slug,
       eventType: "virtual_account_created",
       endpoint: "POST /api/v1/virtual-account",
-      reference: virtualAccount.reference,
+      reference: attached.reference,
       status: "success",
-      summary: `Provisioned dedicated ${virtualAccount.bankName} account ${virtualAccount.accountNumber}`,
-      payloadPreview: JSON.stringify(virtualAccount),
+      summary: `Provisioned dedicated ${attached.bankName} account ${attached.accountNumber}`,
+      payloadPreview: JSON.stringify(attached),
     });
 
-    return NextResponse.json({ virtualAccount });
+    return NextResponse.json({ virtualAccount: attached });
   } catch (err) {
     const status = err instanceof NovacApiError ? err.httpStatus : 500;
     const message =

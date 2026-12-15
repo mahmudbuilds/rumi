@@ -77,6 +77,7 @@ const SHOWCASE_MODES: Record<
       { name: "Adaeze", share: "₦2,500", channel: "PalmPay", paid: true },
       { name: "Tobi", share: "₦2,500", channel: "Card", paid: true },
       { name: "Femi", share: "₦2,500", channel: "Transfer", paid: true },
+      { name: "Bola", share: "₦2,500", channel: "OPay", paid: true },
     ],
   },
   payout: {
@@ -90,9 +91,9 @@ const SHOWCASE_MODES: Record<
     accentColor: "#10B981",
     glowRgba: "rgba(16, 185, 129, 0.2)",
     progressRatio: 0.67,
-    resultTitle: "Recipient Payout Cleared",
-    resultValue: "₦18,000 Sent",
-    resultSub: "Verified bank account · Receipt shared",
+    resultTitle: "Auto-Payout Armed",
+    resultValue: "₦12,000 / ₦18,000 Pooled",
+    resultSub: "Transfers automatically once Yusuf clears ₦6,000",
     contributors: [
       { name: "Kemi", share: "₦6,000", channel: "Bank Transfer", paid: true },
       { name: "Damilola", share: "₦6,000", channel: "OPay", paid: true },

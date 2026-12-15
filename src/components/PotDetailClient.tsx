@@ -1,9 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useAuth, useUser } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import { motion } from "motion/react";
 import {
@@ -35,8 +42,12 @@ import {
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
+import { copyTextSafely } from "@/lib/clipboard";
 import { useTransactionHaptics } from "@/lib/useTransactionHaptics";
-import { useConvexConfigured } from "./ConvexClientProvider";
+import {
+  useConvexConfigured,
+  useConvexViewerSession,
+} from "./ConvexClientProvider";
 import { PotQrModal } from "./PotQrModal";
 import { ReceiptModal, type ReceiptData } from "./ReceiptModal";
 import { ReminderModal, type ReminderTarget } from "./ReminderModal";
@@ -44,6 +55,9 @@ import { ReminderModal, type ReminderTarget } from "./ReminderModal";
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 const ACTIVE_CHECKOUT_TTL_MS = 30 * 60 * 1000;
 const PAYMENT_CHANNEL_NAME = "rumi-payment-events";
+const subscribeNoop = () => () => {};
+const getClientOrigin = () => window.location.origin;
+const getServerOrigin = () => "";
 
 interface ActiveCheckout {
   reference: string;
@@ -131,14 +145,27 @@ function PotDetailContent({ slug }: { slug: string }) {
   const refParam = searchParams.get("ref");
   const fromCheckoutParam = searchParams.get("from_checkout") === "1";
   const createdParam = searchParams.get("created") === "1";
-  const { isSignedIn, userId } = useAuth();
-  const { user } = useUser();
+  const { isSignedIn } = useAuth();
+  const { viewerToken, isSessionReady } = useConvexViewerSession();
 
-  const data = useQuery(api.pots.getBySlug, { slug });
+  const data = useQuery(
+    api.pots.getBySlug,
+    isSessionReady
+      ? { slug, ...(viewerToken ? { viewerToken } : {}) }
+      : "skip",
+  );
   const potId = data?.pot._id;
   const potLogs = useQuery(
     api.audit.listByPot,
-    potId ? { potId, limit: 25 } : "skip",
+    potId && isSessionReady && viewerToken
+      ? { potId, viewerToken, limit: 25 }
+      : "skip",
+  );
+
+  const origin = useSyncExternalStore(
+    subscribeNoop,
+    getClientOrigin,
+    getServerOrigin,
   );
 
   const [payingId, setPayingId] = useState<string | null>(null);
@@ -452,12 +479,7 @@ function PotDetailContent({ slug }: { slug: string }) {
   useEffect(() => {
     if (!isSignedIn || !data || data.pot.status !== "collecting") return;
 
-    const currentEmail =
-      user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
-    const organizerMatch =
-      (Boolean(userId) && data.pot.creatorUserId === userId) ||
-      (Boolean(currentEmail) &&
-        data.pot.creatorEmail.toLowerCase() === currentEmail);
+    const organizerMatch = data.viewerRole.isOrganizer;
 
     const initiatedRefs = data.contributions
       .filter((c) => {
@@ -467,11 +489,7 @@ function PotDetailContent({ slug }: { slug: string }) {
         if (autoVerifiedRefsRef.current.has(c.transactionReference)) {
           return false;
         }
-        const ownsRow =
-          (Boolean(userId) && c.claimedByUserId === userId) ||
-          (Boolean(currentEmail) &&
-            c.roommateEmail?.toLowerCase() === currentEmail);
-        return ownsRow || organizerMatch;
+        return c.isCurrentUser || organizerMatch;
       })
       .map((c) => c.transactionReference!);
 
@@ -507,15 +525,19 @@ function PotDetailContent({ slug }: { slug: string }) {
   }, [
     isSignedIn,
     data,
-    userId,
-    user,
     slug,
     effectiveActiveCheckout?.reference,
     finalizeVerifiedCheckout,
   ]);
 
   const copyText = async (label: string, text: string) => {
-    await navigator.clipboard.writeText(text);
+    const ok = await copyTextSafely(text);
+    if (!ok) {
+      setActionError(
+        "Could not copy automatically. Please select and copy the text manually.",
+      );
+      return;
+    }
     setCopiedLabel(label);
     setTimeout(() => setCopiedLabel(null), 1600);
   };
@@ -547,7 +569,7 @@ function PotDetailContent({ slug }: { slug: string }) {
     );
   }
 
-  const { pot, contributions } = data;
+  const { pot, contributions, viewerRole } = data;
   const pct = Math.min(
     100,
     Math.round((pot.collectedAmount / pot.targetAmount) * 100),
@@ -557,27 +579,10 @@ function PotDetailContent({ slug }: { slug: string }) {
   const unpaidContributions = contributions.filter(
     (c) => c.status !== "paid" && c.status !== "refunded",
   );
-  const openSlotsCount = contributions.filter(
-    (c) =>
-      c.status !== "paid" &&
-      (c.isOpenSlot === true || (!c.claimedByUserId && !c.roommateEmail)),
-  ).length;
+  const openSlotsCount = contributions.filter((c) => c.isOpenSlot).length;
 
-  const signedInEmail =
-    user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
-  const isOrganizer =
-    Boolean(isSignedIn) &&
-    ((Boolean(userId) && pot.creatorUserId === userId) ||
-      (Boolean(signedInEmail) &&
-        pot.creatorEmail.toLowerCase() === signedInEmail));
-  const isParticipant =
-    Boolean(isSignedIn) &&
-    contributions.some(
-      (c) =>
-        (Boolean(userId) && c.claimedByUserId === userId) ||
-        (Boolean(signedInEmail) &&
-          c.roommateEmail?.toLowerCase() === signedInEmail),
-    );
+  const isOrganizer = viewerRole.isOrganizer;
+  const isParticipant = viewerRole.isParticipant;
   const canSendReminders =
     pot.status === "collecting" &&
     unpaidContributions.length > 0 &&
@@ -586,10 +591,7 @@ function PotDetailContent({ slug }: { slug: string }) {
   const signInHref = `/sign-in?redirect_url=${encodeURIComponent(potPath)}`;
   const signUpHref = `/sign-up?redirect_url=${encodeURIComponent(potPath)}`;
 
-  const shareUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/pot/${pot.slug}`
-      : `/pot/${pot.slug}`;
+  const shareUrl = origin ? `${origin}/pot/${pot.slug}` : `/pot/${pot.slug}`;
 
   const whatsappText = encodeURIComponent(
     pot.fulfillment?.token
@@ -935,7 +937,9 @@ function PotDetailContent({ slug }: { slug: string }) {
     !hasInitiatedPayment &&
     !pot.virtualAccount;
   const canCancelAndRefund =
-    (pot.status === "collecting" || pot.status === "failed") &&
+    (pot.status === "collecting" ||
+      pot.status === "failed" ||
+      pot.status === "refunding") &&
     hasPaidContribution;
   const canArchive =
     pot.status === "fulfilled" ||
@@ -1263,6 +1267,18 @@ function PotDetailContent({ slug }: { slug: string }) {
           </div>
         )}
 
+        {paymentParam === "late" && (
+          <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FFF5DF] px-4 py-3.5 text-xs font-medium text-[#9A5B00]">
+            <WarningCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
+            <span className="min-w-0 break-words">
+              Late payment detected
+              {refParam ? ` (${refParam})` : ""}. This pot is no longer
+              collecting, so the organizer should review and refund this payment
+              if needed.
+            </span>
+          </div>
+        )}
+
         {actionError && (
           <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-[#FDECEC] px-4 py-3.5 text-xs font-medium text-[#B42318]">
             <WarningCircle size={18} weight="fill" className="mt-0.5 shrink-0" />
@@ -1548,7 +1564,7 @@ function PotDetailContent({ slug }: { slug: string }) {
               </span>
             </div>
 
-            {pot.fulfillment.token && (
+            {pot.fulfillment.token ? (
               <div className="mt-4 flex flex-col justify-between gap-4 rounded-2xl bg-white p-4 shadow-sm sm:flex-row sm:items-center sm:p-5">
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[#656B72]">
@@ -1576,7 +1592,20 @@ function PotDetailContent({ slug }: { slug: string }) {
                   </span>
                 </button>
               </div>
-            )}
+            ) : !isSignedIn && pot.category === "electricity" ? (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white p-4 text-xs text-[#384654]">
+                <span>
+                  Sign in to view and copy the prepaid electricity meter token.
+                </span>
+                <Link
+                  href={signInHref}
+                  className="rumi-pill-dark min-h-[36px] px-4 py-1.5 text-xs"
+                >
+                  <LockKey size={13} weight="bold" />
+                  <span>Sign in to view token</span>
+                </Link>
+              </div>
+            ) : null}
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#0B7A43]">
               <span className="min-w-0 break-words">{pot.fulfillment.providerMessage}</span>
@@ -1594,6 +1623,47 @@ function PotDetailContent({ slug }: { slug: string }) {
                 </button>
               </div>
             </div>
+          </section>
+        ) : pot.status === "fulfilling" ? (
+          <section className="mt-5 rounded-[22px] border border-[#0075EB]/20 bg-[#E8F3FF] p-5 sm:mt-6 sm:rounded-[24px] sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#0075EB]">
+                <Clock size={18} weight="bold" />
+                <span className="font-display text-sm font-bold">
+                  Auto-Fulfillment In Progress
+                </span>
+              </div>
+              <span className="rounded-full bg-white px-3 py-1 text-[11px] font-semibold text-[#0075EB]">
+                Fulfilling
+              </span>
+            </div>
+
+            <p className="mt-3 break-words text-xs leading-relaxed text-[#1E3A5F]">
+              All shares have been collected. If settlement did not complete
+              automatically, the organizer can trigger a safe retry below.
+            </p>
+
+            {isOrganizer && (
+              <div className="mt-4 flex justify-end">
+                <button
+                  type="button"
+                  disabled={retryingFulfillment}
+                  onClick={handleRetryOrSyncFulfillment}
+                  className="rumi-pill-dark min-h-[40px] px-5 py-2 text-xs disabled:opacity-40"
+                >
+                  <ArrowsClockwise
+                    size={14}
+                    weight="bold"
+                    className={retryingFulfillment ? "animate-spin" : ""}
+                  />
+                  <span>
+                    {retryingFulfillment
+                      ? "Retrying Fulfillment..."
+                      : "Retry Fulfillment"}
+                  </span>
+                </button>
+              </div>
+            )}
           </section>
         ) : null}
 
@@ -1673,15 +1743,8 @@ function PotDetailContent({ slug }: { slug: string }) {
 
           <div className="divide-y divide-black/[0.06]">
             {contributions.map((c, idx) => {
-              const isOpenSlot =
-                c.status !== "paid" &&
-                (c.isOpenSlot === true ||
-                  (!c.claimedByUserId && !c.roommateEmail));
-              const isCurrentUserRow =
-                !isOpenSlot &&
-                ((Boolean(userId) && c.claimedByUserId === userId) ||
-                  (Boolean(signedInEmail) &&
-                    c.roommateEmail?.toLowerCase() === signedInEmail));
+              const isOpenSlot = c.isOpenSlot;
+              const isCurrentUserRow = c.isCurrentUser;
               const isOrganizerSlot = idx === 0;
               const canPayRow = isOpenSlot || isCurrentUserRow || isOrganizer;
               const canReleaseRow =
@@ -1935,7 +1998,9 @@ function PotDetailContent({ slug }: { slug: string }) {
                   {pot.virtualAccount.accountName}
                 </div>
                 <div className="mt-2.5 border-t border-black/[0.06] pt-2 text-[11px] text-[#525860]">
-                  Transfers sent to this account are automatically verified and credited to the pot.
+                  {pot.status === "collecting"
+                    ? "Transfers sent to this account are automatically verified and credited to the pot."
+                    : "Closed — transfers are no longer accepted for this pot."}
                 </div>
               </div>
             ) : (
@@ -1947,7 +2012,7 @@ function PotDetailContent({ slug }: { slug: string }) {
                 </p>
                 <button
                   type="button"
-                  disabled={creatingVa || pot.status !== "collecting"}
+                  disabled={creatingVa || pot.status !== "collecting" || isArchived}
                   onClick={handleCreateVirtualAccount}
                   className="rumi-pill-outline mt-4 w-full whitespace-normal px-5 py-2.5 text-center text-xs disabled:opacity-40 sm:w-auto"
                 >
@@ -1972,7 +2037,9 @@ function PotDetailContent({ slug }: { slug: string }) {
               {canHardDelete
                 ? "No shares have been paid yet. You can delete this pot permanently or archive it to clear your active list."
                 : canCancelAndRefund
-                  ? "If roommates cancel before the pot hits 100%, the organizer can refund everyone who already paid in one tap."
+                  ? pot.status === "refunding"
+                    ? "Some contributor refunds are still pending. Resume refunds below to finish returning remaining paid shares."
+                    : "If roommates cancel before the pot hits 100%, the organizer can refund everyone who already paid in one tap."
                   : pot.status === "collecting" && pot.virtualAccount
                     ? "This pot has a dedicated bank transfer account attached. Archive it instead of deleting so any late transfers can still be matched."
                     : pot.status === "fulfilling" || pot.status === "refunding"
@@ -2008,7 +2075,11 @@ function PotDetailContent({ slug }: { slug: string }) {
                     }}
                     className="inline-flex min-h-[44px] flex-1 items-center justify-center rounded-full bg-[#B42318] px-5 py-2.5 text-center font-display text-xs font-semibold text-white transition-[opacity,transform] duration-150 active:scale-[0.97] disabled:opacity-40 sm:flex-none"
                   >
-                    {refunding ? "Processing Refunds..." : "Confirm Refund All"}
+                    {refunding
+                      ? "Processing Refunds..."
+                      : pot.status === "refunding"
+                        ? "Confirm Resume Refunds"
+                        : "Confirm Refund All"}
                   </button>
                   <button
                     type="button"
@@ -2028,7 +2099,9 @@ function PotDetailContent({ slug }: { slug: string }) {
                 >
                   {refunding
                     ? "Processing Refunds..."
-                    : "Cancel Pot & Refund Everyone"}
+                    : pot.status === "refunding"
+                      ? "Resume Refunds"
+                      : "Cancel Pot & Refund Everyone"}
                 </button>
               )
             ) : canHardDelete ? (

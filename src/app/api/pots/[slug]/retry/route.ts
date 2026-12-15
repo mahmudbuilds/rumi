@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../../convex/_generated/api";
+import { createConvexServerToken } from "@/lib/convex-server";
 import {
   executePotFulfillment,
   syncPendingFulfillment,
@@ -27,14 +28,17 @@ export async function POST(
     }
 
     const { slug } = await context.params;
-    const record = await fetchQuery(api.pots.getBySlug, { slug });
+    const record = await fetchQuery(api.pots.getBySlugServer, {
+      serverToken: createConvexServerToken(),
+      slug,
+    });
     if (!record) {
       return NextResponse.json({ error: "Pot not found." }, { status: 404 });
     }
 
     const { pot } = record;
 
-    // Pending live fulfillment: any signed-in member can refresh status from Novac
+    // Pending fulfillment: any signed-in member can refresh status from Novac Test API
     if (pot.status === "fulfilling" && pot.fulfillment?.status === "pending") {
       const updated = await syncPendingFulfillment(pot.slug);
       return NextResponse.json({
@@ -43,7 +47,7 @@ export async function POST(
       });
     }
 
-    // Retrying a failed fulfillment is restricted to the pot organizer
+    // Retrying a failed or wedged ("fulfilling" with no fulfillment record) pot is restricted to organizer
     const isOrganizerByUserId =
       Boolean(pot.creatorUserId) &&
       pot.creatorUserId === authResult.user.userId;
@@ -61,7 +65,9 @@ export async function POST(
       );
     }
 
-    if (pot.status !== "failed") {
+    const isWedgedFulfilling =
+      pot.status === "fulfilling" && !pot.fulfillment;
+    if (pot.status !== "failed" && !isWedgedFulfilling) {
       return NextResponse.json(
         {
           error: `Pot is currently "${pot.status}" and does not require a retry.`,
@@ -70,9 +76,13 @@ export async function POST(
       );
     }
 
-    await fetchMutation(api.pots.prepareFulfillmentRetry, { potId: pot._id });
+    const prep = await fetchMutation(api.pots.prepareFulfillmentRetry, {
+      serverToken: createConvexServerToken(),
+      potId: pot._id,
+    });
 
     await fetchMutation(api.audit.logEvent, {
+      serverToken: createConvexServerToken(),
       potId: pot._id,
       potSlug: pot.slug,
       eventType: "fulfillment_retry",
@@ -81,7 +91,10 @@ export async function POST(
       summary: `Organizer ${authResult.user.fullName} triggered fulfillment retry for ${pot.title}`,
     });
 
-    const fulfillment = await executePotFulfillment(pot.slug);
+    const fulfillment = await executePotFulfillment(
+      pot.slug,
+      prep.existingFulfillmentRef,
+    );
 
     return NextResponse.json({
       action: "retried",

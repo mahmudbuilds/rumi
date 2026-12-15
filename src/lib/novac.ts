@@ -124,33 +124,90 @@ export function generateNovacReference(prefix = "RUMI"): string {
   return `${cleanPrefix}-${ts}-${rand}`; // ~24-28 chars (strictly within 16-50)
 }
 
+export function isNovacLiveKey(key: string | undefined | null): boolean {
+  const trimmed = key?.trim() ?? "";
+  return trimmed.startsWith("nc_livepk_") || trimmed.startsWith("nc_livesk_");
+}
+
 export function isNovacConfigured(): {
   configured: boolean;
   hasPublicKey: boolean;
   hasSecretKey: boolean;
-  mode: "test" | "live" | "unconfigured";
+  mode: "test" | "unconfigured" | "live_blocked";
+  liveKeyRejected: boolean;
 } {
   const pk = process.env.NOVAC_PUBLIC_KEY?.trim() ?? "";
   const sk = process.env.NOVAC_SECRET_KEY?.trim() ?? "";
+
+  if (isNovacLiveKey(pk) || isNovacLiveKey(sk)) {
+    return {
+      configured: false,
+      hasPublicKey: false,
+      hasSecretKey: false,
+      mode: "live_blocked",
+      liveKeyRejected: true,
+    };
+  }
+
   const validPk =
-    pk.length > 10 && !pk.includes("your_public_key_here") && pk.startsWith("nc_");
+    pk.length > 10 &&
+    !pk.includes("your_public_key_here") &&
+    pk.startsWith("nc_testpk_");
   const validSk =
-    sk.length > 10 && !sk.includes("your_secret_key_here") && sk.startsWith("nc_");
-  const mode = !validPk || !validSk
-    ? "unconfigured"
-    : sk.startsWith("nc_livesk_")
-      ? "live"
-      : "test";
+    sk.length > 10 &&
+    !sk.includes("your_secret_key_here") &&
+    sk.startsWith("nc_testsk_");
 
   return {
     configured: validPk && validSk,
     hasPublicKey: validPk,
     hasSecretKey: validSk,
-    mode,
+    mode: validPk && validSk ? "test" : "unconfigured",
+    liveKeyRejected: false,
   };
 }
 
-/** Validate incoming Novac webhook source IP against 18.233.137.110. */
+function normalizeIp(raw: string): string {
+  return raw.trim().replace(/^::ffff:/, "");
+}
+
+/**
+ * Extracts the trusted client IP from proxy headers without trusting the
+ * client-spoofable leftmost entry of `X-Forwarded-For`.
+ */
+export function extractTrustedWebhookIp(headers: {
+  get(name: string): string | null;
+}): string {
+  const vercelForwarded = headers.get("x-vercel-forwarded-for");
+  if (vercelForwarded?.trim()) {
+    const parts = vercelForwarded
+      .split(",")
+      .map(normalizeIp)
+      .filter(Boolean);
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+
+  const cfIp = headers.get("cf-connecting-ip");
+  if (cfIp?.trim()) {
+    return normalizeIp(cfIp);
+  }
+
+  const realIp = headers.get("x-real-ip");
+  if (realIp?.trim()) {
+    return normalizeIp(realIp);
+  }
+
+  const xff = headers.get("x-forwarded-for");
+  if (xff?.trim()) {
+    const parts = xff.split(",").map(normalizeIp).filter(Boolean);
+    // Rightmost IP is appended by the immediate reverse proxy; leftmost is client-spoofable
+    if (parts.length > 0) return parts[parts.length - 1];
+  }
+
+  return "";
+}
+
+/** Validate incoming Novac webhook source IP against 18.233.137.110 (or NOVAC_WEBHOOK_ALLOWED_IPS). */
 export function isAllowedNovacWebhookIp(
   rawIp: string | undefined | null,
 ): boolean {
@@ -158,13 +215,14 @@ export function isAllowedNovacWebhookIp(
     process.env.NOVAC_WEBHOOK_ALLOWED_IPS || "18.233.137.110"
   )
     .split(",")
-    .map((ip) => ip.trim())
+    .map((ip) => normalizeIp(ip))
     .filter(Boolean);
 
   if (configured.includes("*")) return true;
   if (!rawIp) return false;
-  const firstIp = rawIp.split(",")[0].trim().replace(/^::ffff:/, "");
-  return configured.includes(firstIp);
+  const parts = rawIp.split(",").map(normalizeIp).filter(Boolean);
+  const candidateIp = parts[parts.length - 1] ?? "";
+  return Boolean(candidateIp) && configured.includes(candidateIp);
 }
 
 export class NovacClient {
@@ -195,10 +253,17 @@ export class NovacClient {
     path: string,
     opts: { keyType: "public" | "secret"; body?: unknown; bills?: boolean },
   ): Promise<T> {
-    const key = opts.keyType === "public" ? this.publicKey : this.secretKey;
-    if (!key || key.includes("your_")) {
+    const key = (opts.keyType === "public" ? this.publicKey : this.secretKey).trim();
+    if (isNovacLiveKey(key)) {
       throw new NovacApiError(
-        `Missing Novac ${opts.keyType} key. Add NOVAC_${opts.keyType.toUpperCase()}_KEY to .env.local.`,
+        "This project is locked to the Novac Test API only (nc_testpk_ / nc_testsk_). Live keys are blocked.",
+        403,
+        null,
+      );
+    }
+    if (!key || key.includes("your_") || !key.startsWith("nc_test")) {
+      throw new NovacApiError(
+        `Missing Novac test ${opts.keyType} key. Add NOVAC_${opts.keyType.toUpperCase()}_KEY (nc_test...) to .env.local.`,
         503,
         null,
       );
@@ -333,17 +398,13 @@ export class NovacClient {
           return txRes;
         }
       }
+      return checkoutRes ?? txRes;
     } catch (err) {
       if (checkoutRes) {
         return checkoutRes;
       }
       throw err;
     }
-
-    if (checkoutRes) {
-      return checkoutRes;
-    }
-    return this.verifyTransaction(transactionRef);
   }
 
   async getWalletBalance(currency: "NGN" | "GHS" | "KES" | "USD" = "NGN") {

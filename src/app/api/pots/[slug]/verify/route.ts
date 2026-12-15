@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import {
+  isServerConvexConfigured,
+  parseJsonObject,
+  requireAuthenticatedUser,
+} from "@/lib/auth";
 import { verifyAndRecordContributionPayment } from "@/lib/payment-verification";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export async function POST(
   req: NextRequest,
@@ -21,11 +26,26 @@ export async function POST(
       );
     }
 
+    const rl = checkRateLimit(
+      `verify:${authResult.user.userId}`,
+      45,
+      60 * 1000,
+    );
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: "Too many verification checks. Wait a moment and try again." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } },
+      );
+    }
+
     const { slug } = await context.params;
-    const body = (await req.json()) as {
+    const parsed = await parseJsonObject<{
       transactionReference?: string;
       source?: "auto" | "manual";
-    };
+    }>(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.body;
+
     const reference = body.transactionReference?.trim();
     const source = body.source === "auto" ? "auto" : "manual";
 
@@ -55,6 +75,17 @@ export async function POST(
         status: "successful",
         alreadyProcessed: result.alreadyProcessed,
       });
+    }
+
+    if (result.outcome === "late_payment") {
+      return NextResponse.json(
+        {
+          verified: false,
+          status: result.status,
+          error: `This pot is already ${result.status}. The late payment was logged and was not applied to the pot.`,
+        },
+        { status: 409 },
+      );
     }
 
     return NextResponse.json({

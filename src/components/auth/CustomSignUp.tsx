@@ -22,7 +22,14 @@ const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 function getSafeRedirectUrl(raw: string | null): string {
   if (!raw) return "/dashboard";
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return "/dashboard";
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    /[\r\n]/.test(trimmed)
+  ) {
+    return "/dashboard";
+  }
   return trimmed;
 }
 
@@ -112,7 +119,10 @@ export function CustomSignUp() {
 
     if (signUp.status === "complete") {
       await finalizeSession();
+      return;
     }
+
+    setLocalError("Additional verification is required to finish creating your account.");
   };
 
   const handleResend = async () => {

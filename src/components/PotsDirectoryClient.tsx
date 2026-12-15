@@ -3,22 +3,23 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useQuery } from "convex/react";
-import { useAuth, useUser } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import { LayoutGroup, motion } from "motion/react";
 import {
   ArrowRight,
-  Bank,
-  Lightning,
   MagnifyingGlass,
   Plus,
   ShieldCheck,
   Sparkle,
-  WifiHigh,
   X,
 } from "@phosphor-icons/react";
 import { api } from "../../convex/_generated/api";
 import { formatNgn, formatRelativeTime } from "@/lib/format";
-import { useConvexConfigured } from "./ConvexClientProvider";
+import {
+  useConvexConfigured,
+  useConvexViewerSession,
+} from "./ConvexClientProvider";
+import { CategoryPill, StatusPill } from "./PotBadges";
 
 type ScopeFilter = "all" | "mine";
 type CategoryFilter = "all" | "electricity" | "data" | "payout";
@@ -26,95 +27,39 @@ type StatusFilter = "all" | "collecting" | "fulfilled" | "refunded" | "archived"
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
 
-function CategoryPill({
-  category,
-}: {
-  category: "electricity" | "data" | "payout";
-}) {
-  if (category === "electricity") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E8F3FF] px-3 py-1 text-[11px] font-semibold text-[#0075EB]">
-        <Lightning size={12} weight="fill" />
-        <span>Electricity</span>
-      </span>
-    );
-  }
-  if (category === "data") {
-    return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFF5DF] px-3 py-1 text-[11px] font-semibold text-[#9A5B00]">
-        <WifiHigh size={12} weight="bold" />
-        <span>Shared Data</span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#E7F7EE] px-3 py-1 text-[11px] font-semibold text-[#0B7A43]">
-      <Bank size={12} weight="bold" />
-      <span>House Bills</span>
-    </span>
-  );
-}
-
-function StatusPill({
-  status,
-  archived,
-}: {
-  status: string;
-  archived?: boolean;
-}) {
-  if (archived) {
-    return (
-      <span className="rounded-full bg-[#EFEFF1] px-3 py-1 text-[11px] font-semibold text-[#525860]">
-        Archived
-      </span>
-    );
-  }
-
-  const styles: Record<string, string> = {
-    collecting: "bg-[#F5F6F8] text-[#191C1F]",
-    fulfilling: "bg-[#E8F3FF] text-[#0075EB]",
-    fulfilled: "bg-[#E7F7EE] text-[#0B7A43]",
-    refunding: "bg-[#FDECEC] text-[#B42318]",
-    refunded: "bg-[#FDECEC] text-[#B42318]",
-    failed: "bg-[#FDECEC] text-[#B42318]",
-  };
-
-  return (
-    <span
-      className={`rounded-full px-3 py-1 text-[11px] font-semibold capitalize ${
-        styles[status] ?? "bg-[#F5F6F8] text-[#525860]"
-      }`}
-    >
-      {status}
-    </span>
-  );
-}
-
 function PotsLiveBoard() {
-  const { isSignedIn, userId } = useAuth();
-  const { user } = useUser();
-  const pots = useQuery(api.pots.listRecent, {
+  const { isSignedIn } = useAuth();
+  const { viewerToken, isSessionReady } = useConvexViewerSession();
+
+  const publicPots = useQuery(api.pots.listPublic, {
+    ...(viewerToken ? { viewerToken } : {}),
     limit: 50,
     includeArchived: true,
   });
+
+  const myPots = useQuery(
+    api.pots.listForViewer,
+    isSignedIn && isSessionReady && viewerToken
+      ? { viewerToken, includeArchived: true }
+      : "skip",
+  );
 
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [category, setCategory] = useState<CategoryFilter>("all");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [query, setQuery] = useState("");
 
-  const userEmail =
-    user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
+  const activeSourcePots = scope === "mine" ? myPots : publicPots;
 
   const { stats, archivedCount } = useMemo(() => {
-    if (!pots) {
+    if (!activeSourcePots) {
       return {
         stats: { total: 0, collecting: 0, fulfilled: 0, pooled: 0 },
         archivedCount: 0,
       };
     }
     let archived = 0;
-    const summary = pots.reduce(
+    const summary = activeSourcePots.reduce(
       (acc, { pot }) => {
         if (pot.archivedAt !== undefined) {
           archived += 1;
@@ -129,13 +74,13 @@ function PotsLiveBoard() {
       { total: 0, collecting: 0, fulfilled: 0, pooled: 0 },
     );
     return { stats: summary, archivedCount: archived };
-  }, [pots]);
+  }, [activeSourcePots]);
 
   const filteredPots = useMemo(() => {
-    if (!pots) return [];
+    if (!activeSourcePots) return [];
     const normalizedQuery = query.trim().toLowerCase();
 
-    return pots.filter(({ pot, participantUserIds }) => {
+    return activeSourcePots.filter(({ pot }) => {
       const isArchived = pot.archivedAt !== undefined;
       if (status === "archived") {
         if (!isArchived) return false;
@@ -144,16 +89,6 @@ function PotsLiveBoard() {
         if (status !== "all" && pot.status !== status) return false;
       }
 
-      if (scope === "mine") {
-        const isCreator =
-          (typeof userId === "string" && pot.creatorUserId === userId) ||
-          (Boolean(userEmail) && pot.creatorEmail.toLowerCase() === userEmail);
-        const isParticipant =
-          typeof userId === "string" && participantUserIds.includes(userId);
-        if (!isCreator && !isParticipant) {
-          return false;
-        }
-      }
       if (category !== "all" && pot.category !== category) return false;
       if (normalizedQuery) {
         const haystack =
@@ -162,10 +97,13 @@ function PotsLiveBoard() {
       }
       return true;
     });
-  }, [pots, scope, category, status, query, userEmail, userId]);
+  }, [activeSourcePots, category, status, query]);
 
   const hasActiveFilters =
-    scope !== "all" || category !== "all" || status !== "all" || query.trim() !== "";
+    scope !== "all" ||
+    category !== "all" ||
+    status !== "all" ||
+    query.trim() !== "";
 
   return (
     <>
@@ -176,7 +114,7 @@ function PotsLiveBoard() {
             Live Pots
           </div>
           <div className="font-display tabular-nums mt-1 truncate text-lg font-bold tracking-[-0.03em] text-[#191C1F] sm:text-3xl">
-            {pots ? stats.collecting : "—"}
+            {activeSourcePots ? stats.collecting : "—"}
           </div>
         </div>
         <div className="rumi-surface min-w-0 p-3.5 sm:p-5">
@@ -184,7 +122,7 @@ function PotsLiveBoard() {
             Total Pooled
           </div>
           <div className="font-display tabular-nums mt-1 truncate text-lg font-bold tracking-[-0.03em] text-[#191C1F] sm:text-3xl">
-            {pots ? formatNgn(stats.pooled) : "—"}
+            {activeSourcePots ? formatNgn(stats.pooled) : "—"}
           </div>
         </div>
         <div className="rumi-surface min-w-0 p-3.5 sm:p-5">
@@ -192,7 +130,7 @@ function PotsLiveBoard() {
             Auto-Settled
           </div>
           <div className="font-display tabular-nums mt-1 truncate text-lg font-bold tracking-[-0.03em] text-[#0B7A43] sm:text-3xl">
-            {pots ? stats.fulfilled : "—"}
+            {activeSourcePots ? stats.fulfilled : "—"}
           </div>
         </div>
       </div>
@@ -302,7 +240,12 @@ function PotsLiveBoard() {
               { id: "fulfilled", label: "Fulfilled" },
               { id: "refunded", label: "Refunded" },
               ...(archivedCount > 0
-                ? [{ id: "archived" as const, label: `Archived (${archivedCount})` }]
+                ? [
+                    {
+                      id: "archived" as const,
+                      label: `Archived (${archivedCount})`,
+                    },
+                  ]
                 : []),
             ] as const
           ).map((item) => (
@@ -324,16 +267,7 @@ function PotsLiveBoard() {
 
       {/* Results Grid */}
       <div className="mt-6">
-        {!pots ? (
-          <div className="grid gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2, 3, 4, 5].map((idx) => (
-              <div
-                key={idx}
-                className="h-60 animate-pulse rounded-[20px] bg-white sm:rounded-[24px]"
-              />
-            ))}
-          </div>
-        ) : scope === "mine" && !isSignedIn ? (
+        {scope === "mine" && !isSignedIn ? (
           <div className="rumi-surface px-6 py-14 text-center">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F5F6F8] text-[#191C1F]">
               <ShieldCheck size={24} weight="fill" />
@@ -359,6 +293,15 @@ function PotsLiveBoard() {
                 Log in
               </Link>
             </div>
+          </div>
+        ) : !activeSourcePots ? (
+          <div className="grid gap-4 sm:gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2, 3, 4, 5].map((idx) => (
+              <div
+                key={idx}
+                className="h-60 animate-pulse rounded-[20px] bg-white sm:rounded-[24px]"
+              />
+            ))}
           </div>
         ) : filteredPots.length === 0 ? (
           <div className="rumi-surface px-6 py-14 text-center">
