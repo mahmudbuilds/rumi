@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { fetchMutation, fetchQuery } from "convex/nextjs";
 import { api } from "../../../../../convex/_generated/api";
-import { isAllowedNovacWebhookIp, novac } from "@/lib/novac";
+import {
+  isAllowedNovacWebhookIp,
+  isNovacSuccessfulStatus,
+  novac,
+} from "@/lib/novac";
 import { executePotFulfillment } from "@/lib/fulfillment";
 
 interface NovacWebhookPayload {
@@ -148,7 +152,7 @@ export async function POST(req: NextRequest) {
   if (
     reference &&
     ["transaction", "wallet_funding", "banktransfer"].includes(notify) &&
-    notifyType === "successful"
+    isNovacSuccessfulStatus(notifyType)
   ) {
     try {
       const existing = await fetchQuery(api.pots.getContributionByReference, {
@@ -162,10 +166,11 @@ export async function POST(req: NextRequest) {
 
         const isValid =
           verification.status === true &&
-          data?.status === "successful" &&
-          data.transactionReference === reference &&
-          data.currency?.toUpperCase() === "NGN" &&
-          Number(data.amount) >= existing.contribution.expectedAmount;
+          isNovacSuccessfulStatus(data?.status) &&
+          (!data?.transactionReference ||
+            data.transactionReference.trim() === reference) &&
+          (data?.currency?.toUpperCase() ?? "NGN") === "NGN" &&
+          Number(data?.amount) >= existing.contribution.expectedAmount;
 
         if (isValid) {
           const recorded = await fetchMutation(api.pots.recordVerifiedPayment, {
@@ -199,8 +204,8 @@ export async function POST(req: NextRequest) {
         const verifiedAmount = Number(data?.amount ?? 0);
         const isVerifiedSuccess =
           verification.status === true &&
-          data?.status === "successful" &&
-          data.currency?.toUpperCase() === "NGN" &&
+          isNovacSuccessfulStatus(data?.status) &&
+          (data?.currency?.toUpperCase() ?? "NGN") === "NGN" &&
           Number.isFinite(verifiedAmount) &&
           verifiedAmount > 0;
 

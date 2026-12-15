@@ -12,9 +12,25 @@ export type NovacPaymentStatus =
   | "pending"
   | "verification_pending"
   | "successful"
+  | "success"
   | "failed"
   | "abandoned"
   | "reversed";
+
+export function isNovacSuccessfulStatus(status: unknown): boolean {
+  const normalized = String(status ?? "").trim().toLowerCase();
+  return normalized === "successful" || normalized === "success";
+}
+
+export function isNovacPendingStatus(status: unknown): boolean {
+  const normalized = String(status ?? "").trim().toLowerCase();
+  return (
+    normalized === "pending" ||
+    normalized === "verification_pending" ||
+    normalized === "processing" ||
+    normalized === "initiated"
+  );
+}
 
 export interface CheckoutCustomerData {
   email: string;
@@ -291,18 +307,41 @@ export class NovacClient {
 
   /**
    * Verifies either a hosted checkout reference or a direct collection / VA
-   * bank-transfer reference by trying checkout verify first, then transaction verify.
+   * bank-transfer reference by trying checkout verify first, then falling back
+   * to transaction verify if checkout verify errors or has not yet settled.
    */
   async verifyPaymentReference(
     transactionRef: string,
   ): Promise<VerifyTransactionResponse> {
+    let checkoutRes: VerifyTransactionResponse | null = null;
     try {
       const res = await this.verifyCheckoutTransaction(transactionRef);
       if (res.status && res.data) {
-        return res;
+        if (isNovacSuccessfulStatus(res.data.status)) {
+          return res;
+        }
+        checkoutRes = res;
       }
     } catch {
       // Fall through to general transaction verify endpoint
+    }
+
+    try {
+      const txRes = await this.verifyTransaction(transactionRef);
+      if (txRes.status && txRes.data) {
+        if (isNovacSuccessfulStatus(txRes.data.status) || !checkoutRes) {
+          return txRes;
+        }
+      }
+    } catch (err) {
+      if (checkoutRes) {
+        return checkoutRes;
+      }
+      throw err;
+    }
+
+    if (checkoutRes) {
+      return checkoutRes;
     }
     return this.verifyTransaction(transactionRef);
   }

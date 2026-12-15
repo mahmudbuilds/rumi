@@ -10,6 +10,7 @@ import {
 } from "@/lib/novac";
 import { splitFirstAndLastName } from "@/lib/format";
 import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import { resolveAppOrigin } from "@/lib/payment-verification";
 
 export async function POST(
   req: NextRequest,
@@ -111,10 +112,8 @@ export async function POST(
       ? authResult.user.fullName
       : contribution.roommateName;
     const transactionReference = generateNovacReference("RUMI");
-    const appOrigin =
-      process.env.NEXT_PUBLIC_APP_URL?.replace(/\/+$/, "") ||
-      req.nextUrl.origin;
-    const redirectUrl = `${appOrigin}/api/payment/callback`;
+    const appOrigin = resolveAppOrigin(req);
+    const redirectUrl = `${appOrigin}/api/payment/callback/${encodeURIComponent(transactionReference)}`;
     const { firstName, lastName } = splitFirstAndLastName(payerDisplayName);
 
     const checkout = await novac.initiateCheckout({

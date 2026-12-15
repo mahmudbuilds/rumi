@@ -1,9 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { fetchMutation, fetchQuery } from "convex/nextjs";
-import { api } from "../../../../../../convex/_generated/api";
-import { novac } from "@/lib/novac";
-import { executePotFulfillment } from "@/lib/fulfillment";
 import { isServerConvexConfigured, requireAuthenticatedUser } from "@/lib/auth";
+import { verifyAndRecordContributionPayment } from "@/lib/payment-verification";
 
 export async function POST(
   req: NextRequest,
@@ -25,8 +22,12 @@ export async function POST(
     }
 
     const { slug } = await context.params;
-    const body = (await req.json()) as { transactionReference?: string };
+    const body = (await req.json()) as {
+      transactionReference?: string;
+      source?: "auto" | "manual";
+    };
     const reference = body.transactionReference?.trim();
+    const source = body.source === "auto" ? "auto" : "manual";
 
     if (!reference) {
       return NextResponse.json(
@@ -35,53 +36,30 @@ export async function POST(
       );
     }
 
-    const existing = await fetchQuery(api.pots.getContributionByReference, {
-      transactionReference: reference,
+    const result = await verifyAndRecordContributionPayment({
+      reference,
+      expectedPotSlug: slug,
+      source,
     });
-    if (!existing || existing.pot.slug !== slug) {
+
+    if (result.outcome === "not_found") {
       return NextResponse.json(
         { error: "Transaction reference does not match this pot." },
         { status: 404 },
       );
     }
 
-    const verification = await novac.verifyPaymentReference(reference);
-    const data = verification.data;
-    const isValid =
-      verification.status === true &&
-      data?.status === "successful" &&
-      data.transactionReference === reference &&
-      data.currency?.toUpperCase() === "NGN" &&
-      Number(data.amount) >= existing.contribution.expectedAmount;
-
-    await fetchMutation(api.audit.logEvent, {
-      potId: existing.pot._id,
-      potSlug: slug,
-      eventType: "checkout_verified",
-      endpoint: `GET /api/v1/checkout/${reference}/verify`,
-      reference,
-      status: isValid ? "success" : "pending",
-      summary: isValid
-        ? `Manual re-verify confirmed NGN ${Number(data.amount).toLocaleString()} for ${existing.contribution.roommateName}`
-        : `Manual re-verify returned status="${data?.status ?? "pending"}"`,
-    });
-
-    if (isValid) {
-      const recorded = await fetchMutation(api.pots.recordVerifiedPayment, {
-        transactionReference: reference,
-        amount: Number(data.amount),
-        channel: data.channel || "card",
-        domain: data.domain || "test",
+    if (result.outcome === "verified") {
+      return NextResponse.json({
+        verified: true,
+        status: "successful",
+        alreadyProcessed: result.alreadyProcessed,
       });
-      if (recorded.shouldFulfill) {
-        await executePotFulfillment(recorded.potSlug);
-      }
-      return NextResponse.json({ verified: true, status: "successful" });
     }
 
     return NextResponse.json({
       verified: false,
-      status: data?.status ?? "pending",
+      status: result.status,
     });
   } catch (err) {
     return NextResponse.json(

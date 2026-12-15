@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth, useUser } from "@clerk/nextjs";
@@ -9,6 +9,7 @@ import { motion } from "motion/react";
 import {
   Archive,
   ArrowLeft,
+  ArrowSquareOut,
   ArrowsClockwise,
   Bank,
   BellRinging,
@@ -41,6 +42,60 @@ import { ReceiptModal, type ReceiptData } from "./ReceiptModal";
 import { ReminderModal, type ReminderTarget } from "./ReminderModal";
 
 const EASE_OUT_EXPO = [0.16, 1, 0.3, 1] as const;
+const ACTIVE_CHECKOUT_TTL_MS = 30 * 60 * 1000;
+const PAYMENT_CHANNEL_NAME = "rumi-payment-events";
+
+interface ActiveCheckout {
+  reference: string;
+  checkoutUrl?: string;
+  startedAt: number;
+}
+
+function getCheckoutStorageKey(slug: string): string {
+  return `rumi_active_checkout:${slug}`;
+}
+
+function readStoredCheckout(slug: string): ActiveCheckout | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(getCheckoutStorageKey(slug));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveCheckout>;
+    if (
+      typeof parsed.reference !== "string" ||
+      !parsed.reference.trim() ||
+      typeof parsed.startedAt !== "number"
+    ) {
+      return null;
+    }
+    if (Date.now() - parsed.startedAt > ACTIVE_CHECKOUT_TTL_MS) {
+      window.sessionStorage.removeItem(getCheckoutStorageKey(slug));
+      return null;
+    }
+    return {
+      reference: parsed.reference.trim(),
+      checkoutUrl:
+        typeof parsed.checkoutUrl === "string" ? parsed.checkoutUrl : undefined,
+      startedAt: parsed.startedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredCheckout(slug: string, value: ActiveCheckout | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    const key = getCheckoutStorageKey(slug);
+    if (!value) {
+      window.sessionStorage.removeItem(key);
+    } else {
+      window.sessionStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore storage quota or private mode restrictions
+  }
+}
 
 export function PotDetailClient({ slug }: { slug: string }) {
   const convexConfigured = useConvexConfigured();
@@ -74,6 +129,7 @@ function PotDetailContent({ slug }: { slug: string }) {
   const searchParams = useSearchParams();
   const paymentParam = searchParams.get("payment");
   const refParam = searchParams.get("ref");
+  const fromCheckoutParam = searchParams.get("from_checkout") === "1";
   const createdParam = searchParams.get("created") === "1";
   const { isSignedIn, userId } = useAuth();
   const { user } = useUser();
@@ -88,6 +144,12 @@ function PotDetailContent({ slug }: { slug: string }) {
   const [payingId, setPayingId] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
+  const [activeCheckout, setActiveCheckout] = useState<ActiveCheckout | null>(
+    null,
+  );
+  const [dismissedCheckoutRef, setDismissedCheckoutRef] = useState<
+    string | null
+  >(null);
   const [retryingFulfillment, setRetryingFulfillment] = useState(false);
   const [creatingVa, setCreatingVa] = useState(false);
   const [refunding, setRefunding] = useState(false);
@@ -109,21 +171,159 @@ function PotDetailContent({ slug }: { slug: string }) {
 
   const { vibrateSuccess } = useTransactionHaptics();
   const vibratedRedirectRef = useRef<string | null>(null);
+  const checkoutWinRef = useRef<Window | null>(null);
+  const autoVerifiedRefsRef = useRef<Set<string>>(new Set());
   const prevPotSnapshotRef = useRef<{
     paidCount: number;
     status: string;
   } | null>(null);
 
-  // Vibrate on supported devices when returning from a verified Novac checkout
+  const candidateCheckout = useMemo<ActiveCheckout | null>(() => {
+    if (paymentParam === "verified") return null;
+    if (activeCheckout) return activeCheckout;
+    if (paymentParam === "pending" && refParam) {
+      return { reference: refParam, startedAt: 0 };
+    }
+    return null;
+  }, [paymentParam, activeCheckout, refParam]);
+
+  const isCandidatePaid = Boolean(
+    candidateCheckout &&
+      data?.contributions.some(
+        (c) =>
+          c.transactionReference === candidateCheckout.reference &&
+          c.status === "paid",
+      ),
+  );
+
+  const effectiveActiveCheckout = useMemo<ActiveCheckout | null>(() => {
+    if (!candidateCheckout) return null;
+    if (isCandidatePaid) return null;
+    if (dismissedCheckoutRef === candidateCheckout.reference) return null;
+    return candidateCheckout;
+  }, [candidateCheckout, isCandidatePaid, dismissedCheckoutRef]);
+
+  const closeCheckoutWindow = useCallback(
+    (reference: string) => {
+      writeStoredCheckout(slug, null);
+
+      if (vibratedRedirectRef.current !== reference) {
+        vibratedRedirectRef.current = reference;
+        vibrateSuccess();
+      }
+
+      const checkoutWin = checkoutWinRef.current;
+      checkoutWinRef.current = null;
+      if (checkoutWin && !checkoutWin.closed) {
+        const verifiedUrl = `${window.location.origin}/pot/${slug}?payment=verified&ref=${encodeURIComponent(reference)}`;
+        try {
+          checkoutWin.close();
+        } catch {
+          // Ignore close restriction; fallback redirect runs below
+        }
+        try {
+          window.focus();
+        } catch {
+          // Ignore focus restriction
+        }
+        window.setTimeout(() => {
+          try {
+            if (!checkoutWin.closed) {
+              checkoutWin.location.href = verifiedUrl;
+            }
+          } catch {
+            // Tab already closed or inaccessible
+          }
+        }, 250);
+      }
+    },
+    [slug, vibrateSuccess],
+  );
+
+  const finalizeVerifiedCheckout = useCallback(
+    (reference: string, showBanner = true) => {
+      closeCheckoutWindow(reference);
+      setActiveCheckout((current) =>
+        current && current.reference === reference ? null : current,
+      );
+
+      if (showBanner) {
+        setActionError(null);
+        setActionSuccess(
+          `Payment ${reference} confirmed. Your pot balance is up to date.`,
+        );
+      }
+    },
+    [closeCheckoutWindow],
+  );
+
+  // Vibrate, notify opener tab, and close duplicate callback tab when returning from verified Novac checkout
   useEffect(() => {
     if (paymentParam !== "verified") return;
+    writeStoredCheckout(slug, null);
     const key = refParam || "verified";
-    if (vibratedRedirectRef.current === key) return;
-    vibratedRedirectRef.current = key;
-    vibrateSuccess();
-  }, [paymentParam, refParam, vibrateSuccess]);
+    if (vibratedRedirectRef.current !== key) {
+      vibratedRedirectRef.current = key;
+      vibrateSuccess();
+    }
 
-  // Vibrate on live Convex updates when a payment clears or pot auto-fulfills
+    if (typeof BroadcastChannel !== "undefined" && refParam) {
+      try {
+        const channel = new BroadcastChannel(PAYMENT_CHANNEL_NAME);
+        channel.postMessage({
+          type: "payment_verified",
+          slug,
+          reference: refParam,
+        });
+        channel.close();
+      } catch {
+        // Ignore BroadcastChannel errors in restricted contexts
+      }
+    }
+
+    // If this callback landed in a child tab opened by Rumi, return focus to the original pot tab
+    if (fromCheckoutParam && typeof window !== "undefined") {
+      try {
+        if (window.opener && window.opener !== window && !window.opener.closed) {
+          window.opener.focus();
+          window.close();
+        }
+      } catch {
+        // Stay on this verified pot page if browser blocks closing
+      }
+    }
+  }, [paymentParam, refParam, fromCheckoutParam, slug, vibrateSuccess]);
+
+  // Listen for verification broadcasts from a Novac callback tab
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") return;
+    let channel: BroadcastChannel | null = null;
+    try {
+      channel = new BroadcastChannel(PAYMENT_CHANNEL_NAME);
+      channel.onmessage = (
+        event: MessageEvent<{
+          type?: string;
+          slug?: string;
+          reference?: string;
+        }>,
+      ) => {
+        if (
+          event.data?.type === "payment_verified" &&
+          event.data.slug === slug &&
+          event.data.reference
+        ) {
+          finalizeVerifiedCheckout(event.data.reference, true);
+        }
+      };
+    } catch {
+      return;
+    }
+    return () => {
+      channel?.close();
+    };
+  }, [slug, finalizeVerifiedCheckout]);
+
+  // Vibrate on live Convex updates and immediately close Novac tab when cleared via webhook/callback
   useEffect(() => {
     if (!data) return;
     const livePaidCount = data.contributions.filter(
@@ -145,7 +345,174 @@ function PotDetailContent({ slug }: { slug: string }) {
       paidCount: livePaidCount,
       status: liveStatus,
     };
-  }, [data, vibrateSuccess]);
+
+    if (candidateCheckout && isCandidatePaid) {
+      closeCheckoutWindow(candidateCheckout.reference);
+    }
+  }, [
+    data,
+    candidateCheckout,
+    isCandidatePaid,
+    vibrateSuccess,
+    closeCheckoutWindow,
+  ]);
+
+  // Automatically poll Novac server-side verification while a checkout is active
+  // AND immediately re-verify on tab focus / visibility / back-button restore
+  useEffect(() => {
+    if (!isSignedIn || !effectiveActiveCheckout?.reference) return;
+    const targetRef = effectiveActiveCheckout.reference;
+    const pollStart = effectiveActiveCheckout.startedAt || Date.now();
+    const maxPollWindowMs = 15 * 60 * 1000;
+
+    let cancelled = false;
+    let inFlight = false;
+
+    const runAutoCheck = async () => {
+      if (cancelled || inFlight) return;
+      if (Date.now() - pollStart > maxPollWindowMs) {
+        writeStoredCheckout(slug, null);
+        setActiveCheckout((current) =>
+          current?.reference === targetRef ? null : current,
+        );
+        return;
+      }
+
+      inFlight = true;
+      try {
+        const res = await fetch(`/api/pots/${slug}/verify`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            transactionReference: targetRef,
+            source: "auto",
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          verified?: boolean;
+          status?: string;
+        };
+        if (cancelled) return;
+        if (json.verified) {
+          finalizeVerifiedCheckout(targetRef, true);
+        }
+      } catch {
+        // Ignore transient network errors; next poll will retry
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const initialTimer = window.setTimeout(() => {
+      void runAutoCheck();
+    }, 1500);
+    const intervalId = window.setInterval(() => {
+      void runAutoCheck();
+    }, 2500);
+
+    const onReturnCheck = () => {
+      if (
+        document.visibilityState === "visible" ||
+        document.visibilityState === undefined
+      ) {
+        void runAutoCheck();
+      }
+    };
+
+    window.addEventListener("focus", onReturnCheck);
+    window.addEventListener("pageshow", onReturnCheck);
+    document.addEventListener("visibilitychange", onReturnCheck);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onReturnCheck);
+      window.removeEventListener("pageshow", onReturnCheck);
+      document.removeEventListener("visibilitychange", onReturnCheck);
+    };
+  }, [isSignedIn, effectiveActiveCheckout, slug, finalizeVerifiedCheckout]);
+
+  // Resume sessionStorage checkout on back-navigation (bfcache restore) if same-tab fallback occurred
+  useEffect(() => {
+    const onPageShow = () => {
+      const stored = readStoredCheckout(slug);
+      if (stored) {
+        setActiveCheckout((current) => current ?? stored);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+    };
+  }, [slug]);
+
+  // Auto-verify any previously initiated contribution on this pot when the user opens or returns to the page
+  useEffect(() => {
+    if (!isSignedIn || !data || data.pot.status !== "collecting") return;
+
+    const currentEmail =
+      user?.primaryEmailAddress?.emailAddress?.trim().toLowerCase() ?? "";
+    const organizerMatch =
+      (Boolean(userId) && data.pot.creatorUserId === userId) ||
+      (Boolean(currentEmail) &&
+        data.pot.creatorEmail.toLowerCase() === currentEmail);
+
+    const initiatedRefs = data.contributions
+      .filter((c) => {
+        if (c.status !== "initiated" || !c.transactionReference) return false;
+        if (effectiveActiveCheckout?.reference === c.transactionReference)
+          return false;
+        if (autoVerifiedRefsRef.current.has(c.transactionReference)) {
+          return false;
+        }
+        const ownsRow =
+          (Boolean(userId) && c.claimedByUserId === userId) ||
+          (Boolean(currentEmail) &&
+            c.roommateEmail?.toLowerCase() === currentEmail);
+        return ownsRow || organizerMatch;
+      })
+      .map((c) => c.transactionReference!);
+
+    if (initiatedRefs.length === 0) return;
+
+    let cancelled = false;
+    for (const ref of initiatedRefs) {
+      autoVerifiedRefsRef.current.add(ref);
+      void (async () => {
+        try {
+          const res = await fetch(`/api/pots/${slug}/verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              transactionReference: ref,
+              source: "auto",
+            }),
+          });
+          if (!res.ok || cancelled) return;
+          const json = (await res.json()) as { verified?: boolean };
+          if (!cancelled && json.verified) {
+            finalizeVerifiedCheckout(ref, true);
+          }
+        } catch {
+          // Allow manual verification fallback if network fails
+        }
+      })();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isSignedIn,
+    data,
+    userId,
+    user,
+    slug,
+    effectiveActiveCheckout?.reference,
+    finalizeVerifiedCheckout,
+  ]);
 
   const copyText = async (label: string, text: string) => {
     await navigator.clipboard.writeText(text);
@@ -366,19 +733,80 @@ function PotDetailContent({ slug }: { slug: string }) {
     setActionError(null);
     setActionSuccess(null);
     setPayingId(contributionId);
+
+    // Open a dedicated tab synchronously inside the click gesture so popup blockers
+    // allow it and Rumi can keep verifying in the background & auto-return on success.
+    let checkoutWin: Window | null = null;
+    try {
+      checkoutWin = window.open("", "_blank");
+    } catch {
+      checkoutWin = null;
+    }
+    if (checkoutWin) {
+      try {
+        checkoutWin.document.title = "Opening Novac Checkout — rumi";
+        checkoutWin.document.body.innerHTML =
+          '<div style="font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#F5F6F8;color:#191C1F;margin:0;padding:24px;text-align:center;"><div><div style="font-weight:700;font-size:16px;margin-bottom:6px;">Opening secure Novac checkout…</div><div style="font-size:13px;color:#656B72;">This window will return to rumi automatically once your payment clears.</div></div></div>';
+      } catch {
+        // Ignore document write errors; navigation still works
+      }
+    }
+
     try {
       const res = await fetch(`/api/pots/${pot.slug}/pay`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contributionId }),
       });
-      const json = await res.json();
+      const json = (await res.json()) as {
+        error?: string;
+        transactionReference?: string;
+        paymentRedirectUrl?: string;
+      };
       if (!res.ok) {
+        try {
+          checkoutWin?.close();
+        } catch {
+          // Ignore close error
+        }
         setActionError(json.error || "Could not start checkout.");
       } else if (json.paymentRedirectUrl) {
-        window.location.href = json.paymentRedirectUrl;
+        if (json.transactionReference) {
+          const nextCheckout: ActiveCheckout = {
+            reference: json.transactionReference,
+            checkoutUrl: json.paymentRedirectUrl,
+            startedAt: Date.now(),
+          };
+          writeStoredCheckout(pot.slug, nextCheckout);
+          setDismissedCheckoutRef(null);
+          setActiveCheckout(nextCheckout);
+        }
+
+        if (checkoutWin && !checkoutWin.closed) {
+          checkoutWinRef.current = checkoutWin;
+          checkoutWin.location.href = json.paymentRedirectUrl;
+          try {
+            checkoutWin.focus();
+          } catch {
+            // Ignore focus error
+          }
+        } else {
+          window.location.href = json.paymentRedirectUrl;
+        }
+      } else {
+        try {
+          checkoutWin?.close();
+        } catch {
+          // Ignore close error
+        }
+        setActionError("Novac did not return a checkout URL.");
       }
     } catch {
+      try {
+        checkoutWin?.close();
+      } catch {
+        // Ignore close error
+      }
       setActionError("Network error while starting checkout.");
     } finally {
       setPayingId(null);
@@ -393,16 +821,13 @@ function PotDetailContent({ slug }: { slug: string }) {
       const res = await fetch(`/api/pots/${pot.slug}/verify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ transactionReference }),
+        body: JSON.stringify({ transactionReference, source: "manual" }),
       });
       const json = await res.json();
       if (!res.ok) {
         setActionError(json.error || "Verification failed.");
       } else if (json.verified) {
-        vibrateSuccess();
-        setActionSuccess(
-          `Payment ${transactionReference} confirmed. Your pot balance is up to date.`,
-        );
+        finalizeVerifiedCheckout(transactionReference, true);
       } else {
         setActionError(
           `Payment ${transactionReference} is currently "${json.status}". Try again shortly.`,
@@ -716,6 +1141,97 @@ function PotDetailContent({ slug }: { slug: string }) {
           </motion.section>
         )}
 
+        {/* Live Active Checkout Auto-Verification Banner */}
+        {effectiveActiveCheckout && (
+          <div className="mt-5 rounded-2xl border border-[#0075EB]/20 bg-[#E8F3FF] px-4 py-4 text-xs text-[#1E3A5F]">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <ArrowsClockwise
+                  size={18}
+                  weight="bold"
+                  className="mt-0.5 shrink-0 animate-spin text-[#0075EB]"
+                />
+                <div className="min-w-0">
+                  <div className="font-display text-xs font-bold text-[#191C1F] sm:text-sm">
+                    Verifying Novac payment automatically…
+                  </div>
+                  <p className="mt-0.5 break-words leading-relaxed text-[#384654]">
+                    Complete payment in the Novac checkout tab (
+                    <span className="font-mono font-semibold text-[#191C1F]">
+                      {effectiveActiveCheckout.reference}
+                    </span>
+                    ). The second it clears, rumi updates this pot and returns
+                    you automatically.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss payment tracker"
+                onClick={() => {
+                  writeStoredCheckout(pot.slug, null);
+                  setDismissedCheckoutRef(effectiveActiveCheckout.reference);
+                  setActiveCheckout(null);
+                }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#384654]/70 transition hover:bg-black/5 hover:text-[#191C1F]"
+              >
+                <X size={14} weight="bold" />
+              </button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {effectiveActiveCheckout.checkoutUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (checkoutWinRef.current && !checkoutWinRef.current.closed) {
+                      checkoutWinRef.current.focus();
+                    } else if (effectiveActiveCheckout.checkoutUrl) {
+                      const reopened = window.open(
+                        effectiveActiveCheckout.checkoutUrl,
+                        "_blank",
+                      );
+                      if (reopened) {
+                        checkoutWinRef.current = reopened;
+                      } else {
+                        window.location.href =
+                          effectiveActiveCheckout.checkoutUrl;
+                      }
+                    }
+                  }}
+                  className="rumi-pill-dark min-h-[36px] px-4 py-1.5 text-xs"
+                >
+                  <ArrowSquareOut size={14} weight="bold" />
+                  <span>Open Novac Checkout</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={verifyingRef === effectiveActiveCheckout.reference}
+                onClick={() =>
+                  handleManualVerify(effectiveActiveCheckout.reference)
+                }
+                className="rumi-pill-outline min-h-[36px] bg-white px-4 py-1.5 text-xs"
+              >
+                <ArrowsClockwise
+                  size={13}
+                  weight="bold"
+                  className={
+                    verifyingRef === effectiveActiveCheckout.reference
+                      ? "animate-spin"
+                      : ""
+                  }
+                />
+                <span>
+                  {verifyingRef === effectiveActiveCheckout.reference
+                    ? "Checking..."
+                    : "Check Now"}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Callback Banners */}
         {paymentParam === "verified" && (
           <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#E7F7EE] px-4 py-3.5 text-xs font-medium text-[#0B7A43]">
@@ -727,7 +1243,7 @@ function PotDetailContent({ slug }: { slug: string }) {
           </div>
         )}
 
-        {paymentParam === "pending" && (
+        {paymentParam === "pending" && !effectiveActiveCheckout && (
           <div className="mt-5 flex items-start gap-2.5 rounded-2xl bg-[#FFF5DF] px-4 py-3.5 text-xs font-medium text-[#9A5B00]">
             <Clock size={18} weight="bold" className="mt-0.5 shrink-0" />
             <span className="min-w-0 break-words">
