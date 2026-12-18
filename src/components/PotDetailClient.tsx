@@ -174,6 +174,16 @@ function PotDetailContent({ slug }: { slug: string }) {
   const [activeCheckout, setActiveCheckout] = useState<ActiveCheckout | null>(
     null,
   );
+  const [pendingCheckout, setPendingCheckout] = useState<{
+    contributionId: string;
+    amount: number;
+    roommateName: string;
+    transactionReference: string;
+    paymentRedirectUrl: string;
+  } | null>(null);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<
+    "PWBT" | "CARD" | "USSD" | "OPAY" | "PALMPAY"
+  >("PWBT");
   const [dismissedCheckoutRef, setDismissedCheckoutRef] = useState<
     string | null
   >(null);
@@ -739,24 +749,6 @@ function PotDetailContent({ slug }: { slug: string }) {
     setActionSuccess(null);
     setPayingId(contributionId);
 
-    // Open a dedicated tab synchronously inside the click gesture so popup blockers
-    // allow it and Rumi can keep verifying in the background & auto-return on success.
-    let checkoutWin: Window | null = null;
-    try {
-      checkoutWin = window.open("", "_blank");
-    } catch {
-      checkoutWin = null;
-    }
-    if (checkoutWin) {
-      try {
-        checkoutWin.document.title = "Opening Novac Checkout — rumi";
-        checkoutWin.document.body.innerHTML =
-          '<div style="font-family:system-ui,-apple-system,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;background:#F5F6F8;color:#191C1F;margin:0;padding:24px;text-align:center;"><div><div style="font-weight:700;font-size:16px;margin-bottom:6px;">Opening secure Novac checkout…</div><div style="font-size:13px;color:#656B72;">This window will return to rumi automatically once your payment clears.</div></div></div>';
-      } catch {
-        // Ignore document write errors; navigation still works
-      }
-    }
-
     try {
       const res = await fetch(`/api/pots/${pot.slug}/pay`, {
         method: "POST",
@@ -769,52 +761,63 @@ function PotDetailContent({ slug }: { slug: string }) {
         paymentRedirectUrl?: string;
       };
       if (!res.ok) {
-        try {
-          checkoutWin?.close();
-        } catch {
-          // Ignore close error
-        }
         setActionError(json.error || "Could not start checkout.");
       } else if (json.paymentRedirectUrl) {
-        if (json.transactionReference) {
-          const nextCheckout: ActiveCheckout = {
-            reference: json.transactionReference,
-            checkoutUrl: json.paymentRedirectUrl,
-            startedAt: Date.now(),
-          };
-          writeStoredCheckout(pot.slug, nextCheckout);
-          setDismissedCheckoutRef(null);
-          setActiveCheckout(nextCheckout);
-        }
-
-        if (checkoutWin && !checkoutWin.closed) {
-          checkoutWinRef.current = checkoutWin;
-          checkoutWin.location.href = json.paymentRedirectUrl;
-          try {
-            checkoutWin.focus();
-          } catch {
-            // Ignore focus error
-          }
-        } else {
-          window.location.href = json.paymentRedirectUrl;
-        }
+        const contribution = contributions.find(
+          (c) => c._id === contributionId,
+        );
+        setSelectedPaymentMethod("PWBT");
+        setPendingCheckout({
+          contributionId,
+          amount: contribution?.expectedAmount ?? 0,
+          roommateName:
+            contribution?.roommateName ||
+            authUser?.fullName ||
+            "Roommate",
+          transactionReference: json.transactionReference || "",
+          paymentRedirectUrl: json.paymentRedirectUrl,
+        });
       } else {
-        try {
-          checkoutWin?.close();
-        } catch {
-          // Ignore close error
-        }
         setActionError("Novac did not return a checkout URL.");
       }
     } catch {
-      try {
-        checkoutWin?.close();
-      } catch {
-        // Ignore close error
-      }
       setActionError("Network error while starting checkout.");
     } finally {
       setPayingId(null);
+    }
+  };
+
+  const handleConfirmTestCheckout = () => {
+    if (!pendingCheckout) return;
+    const { transactionReference, paymentRedirectUrl } = pendingCheckout;
+    setPendingCheckout(null);
+
+    if (transactionReference) {
+      const nextCheckout: ActiveCheckout = {
+        reference: transactionReference,
+        checkoutUrl: paymentRedirectUrl,
+        startedAt: Date.now(),
+      };
+      writeStoredCheckout(pot.slug, nextCheckout);
+      setDismissedCheckoutRef(null);
+      setActiveCheckout(nextCheckout);
+    }
+
+    let checkoutWin: Window | null = null;
+    try {
+      checkoutWin = window.open(paymentRedirectUrl, "_blank");
+    } catch {
+      checkoutWin = null;
+    }
+    if (checkoutWin && !checkoutWin.closed) {
+      checkoutWinRef.current = checkoutWin;
+      try {
+        checkoutWin.focus();
+      } catch {
+        // Ignore focus error
+      }
+    } else {
+      window.location.href = paymentRedirectUrl;
     }
   };
 
@@ -2238,6 +2241,132 @@ function PotDetailContent({ slug }: { slug: string }) {
         remindAll={reminderState.remindAll}
         onSuccess={(summary) => setActionSuccess(summary)}
       />
+
+      {pendingCheckout && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="novac-test-checkout-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-[#E2E5E9] bg-white p-6 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                  Novac Test Checkout
+                </span>
+                <h3
+                  id="novac-test-checkout-title"
+                  className="mt-2 text-lg font-bold text-[#191C1F]"
+                >
+                  Select payment method
+                </h3>
+                <p className="mt-0.5 text-xs text-[#656B72]">
+                  Paying NGN {pendingCheckout.amount.toLocaleString()} for{" "}
+                  {pendingCheckout.roommateName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingCheckout(null)}
+                className="rounded-lg p-1.5 text-[#656B72] hover:bg-[#F5F6F8] hover:text-[#191C1F]"
+                aria-label="Close checkout"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {(
+                [
+                  {
+                    id: "PWBT",
+                    title: "Pay with Bank Transfer",
+                    subtitle: "Instant virtual account transfer (Test)",
+                  },
+                  {
+                    id: "CARD",
+                    title: "Debit / Credit Card",
+                    subtitle: "Visa, Mastercard, Verve (Test)",
+                  },
+                  {
+                    id: "USSD",
+                    title: "USSD Transfer",
+                    subtitle: "Dial bank USSD code (Test)",
+                  },
+                  {
+                    id: "OPAY",
+                    title: "OPay Wallet",
+                    subtitle: "Pay with OPay (Test)",
+                  },
+                  {
+                    id: "PALMPAY",
+                    title: "PalmPay Wallet",
+                    subtitle: "Pay with PalmPay (Test)",
+                  },
+                ] as const
+              ).map((method) => {
+                const selected = selectedPaymentMethod === method.id;
+                return (
+                  <button
+                    key={method.id}
+                    type="button"
+                    onClick={() => setSelectedPaymentMethod(method.id)}
+                    className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-left transition ${
+                      selected
+                        ? "border-[#191C1F] bg-[#F5F6F8] ring-1 ring-[#191C1F]"
+                        : "border-[#E2E5E9] bg-white hover:bg-[#F9FAFB]"
+                    }`}
+                  >
+                    <div>
+                      <div className="text-sm font-semibold text-[#191C1F]">
+                        {method.title}
+                      </div>
+                      <div className="text-xs text-[#656B72]">
+                        {method.subtitle}
+                      </div>
+                    </div>
+                    <div
+                      className={`flex h-4 w-4 items-center justify-center rounded-full border ${
+                        selected
+                          ? "border-[#191C1F] bg-[#191C1F]"
+                          : "border-[#C4C9D0]"
+                      }`}
+                    >
+                      {selected && (
+                        <div className="h-1.5 w-1.5 rounded-full bg-white" />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {pendingCheckout.transactionReference && (
+              <p className="mt-3 text-[11px] text-[#656B72]">
+                Ref: <span className="font-mono">{pendingCheckout.transactionReference}</span>
+              </p>
+            )}
+
+            <div className="mt-5 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingCheckout(null)}
+                className="rounded-xl border border-[#E2E5E9] px-4 py-2.5 text-sm font-semibold text-[#191C1F] hover:bg-[#F5F6F8]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmTestCheckout}
+                className="rounded-xl bg-[#191C1F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#2B3036]"
+              >
+                Make Payment (NGN {pendingCheckout.amount.toLocaleString()})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ReceiptModal
         receipt={activeReceipt}
