@@ -184,6 +184,8 @@ function PotDetailContent({ slug }: { slug: string }) {
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<
     "PWBT" | "CARD" | "USSD" | "OPAY" | "PALMPAY"
   >("PWBT");
+  const [selectedBank, setSelectedBank] = useState("GTBank");
+  const [accountNumber, setAccountNumber] = useState("");
   const [dismissedCheckoutRef, setDismissedCheckoutRef] = useState<
     string | null
   >(null);
@@ -803,22 +805,10 @@ function PotDetailContent({ slug }: { slug: string }) {
       setActiveCheckout(nextCheckout);
     }
 
-    let checkoutWin: Window | null = null;
-    try {
-      checkoutWin = window.open(paymentRedirectUrl, "_blank");
-    } catch {
-      checkoutWin = null;
-    }
-    if (checkoutWin && !checkoutWin.closed) {
-      checkoutWinRef.current = checkoutWin;
-      try {
-        checkoutWin.focus();
-      } catch {
-        // Ignore focus error
-      }
-    } else {
-      window.location.href = paymentRedirectUrl;
-    }
+    const callbackUrl = transactionReference
+      ? `/api/payment/callback/${encodeURIComponent(transactionReference)}`
+      : paymentRedirectUrl;
+    window.location.href = callbackUrl;
   };
 
   const handleManualVerify = async (transactionReference: string) => {
@@ -2341,6 +2331,55 @@ function PotDetailContent({ slug }: { slug: string }) {
                 );
               })}
             </div>
+
+            {(selectedPaymentMethod === "PWBT" ||
+              selectedPaymentMethod === "USSD") && (
+              <div className="mt-4 space-y-3 rounded-xl border border-[#E2E5E9] bg-[#F9FAFB] p-3.5">
+                <div>
+                  <label
+                    htmlFor="novac-test-bank"
+                    className="block text-xs font-semibold text-[#191C1F]"
+                  >
+                    Select Bank
+                  </label>
+                  <select
+                    id="novac-test-bank"
+                    value={selectedBank}
+                    onChange={(e) => setSelectedBank(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#E2E5E9] bg-white px-3 py-2 text-sm text-[#191C1F] focus:border-[#191C1F] focus:outline-none"
+                  >
+                    <option value="GTBank">GTBank</option>
+                    <option value="Access Bank">Access Bank</option>
+                    <option value="Zenith Bank">Zenith Bank</option>
+                    <option value="First Bank">First Bank</option>
+                    <option value="UBA">UBA</option>
+                    <option value="Kuda Microfinance Bank">Kuda</option>
+                    <option value="OPay">OPay</option>
+                    <option value="PalmPay">PalmPay</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="novac-test-account"
+                    className="block text-xs font-semibold text-[#191C1F]"
+                  >
+                    Account Number
+                  </label>
+                  <input
+                    id="novac-test-account"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="0123456789"
+                    value={accountNumber}
+                    onChange={(e) =>
+                      setAccountNumber(e.target.value.replace(/\D/g, ""))
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#E2E5E9] bg-white px-3 py-2 font-mono text-sm text-[#191C1F] placeholder:text-[#9AA0A6] focus:border-[#191C1F] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
 
             {pendingCheckout.transactionReference && (
               <p className="mt-3 text-[11px] text-[#656B72]">
